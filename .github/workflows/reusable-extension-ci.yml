@@ -267,7 +267,8 @@ jobs:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_REGISTRY_USERNAME: ${{ github.actor }}
           SNYK_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-        run: snyk container monitor "ghcr.io/$GITHUB_REPOSITORY:rc" --file=Dockerfile --severity-threshold=high --project-name="$GITHUB_REPOSITORY" --target-reference=release-candidate
+          SNYK_ORG_ID: ${{ vars.SNYK_ORG_ID }}
+        run: snyk container monitor "ghcr.io/$GITHUB_REPOSITORY:rc" --org="$SNYK_ORG_ID" --file=Dockerfile --severity-threshold=high --project-name="$GITHUB_REPOSITORY" --target-reference=release-candidate
 
 # Temporary disabled - http://support.snyk.io/hc/requests/84906 - ignoring issues via ui is not working
 #      - name: "[release] Snyk test docker image release candidate"
