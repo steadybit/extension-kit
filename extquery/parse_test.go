@@ -32,6 +32,31 @@ func TestParse_rejectsWhatValidateRejects(t *testing.T) {
 	}
 }
 
+// An escaped marker stands for its literal text. Not in the conformance corpus: the platform removes
+// the escape when it resolves a query's variables, before parsing, so its parser alone — what the
+// corpus drives there — still sees the backslash.
+func TestParse_escapedMarkerMatchesLiteralText(t *testing.T) {
+	monitor := MapAttributes{"datadog.monitor.name": {`S\pe\cial "C"haract'e'rs {{datadog}} [[x]] ${a} ()`}}
+	for _, query := range []string{
+		`datadog.monitor.name~"\{{datadog}}"`,
+		`datadog.monitor.name~"\\{{datadog}}"`,
+		`datadog.monitor.name~"\[[x]]"`,
+		`datadog.monitor.name="S\\pe\\cial \"C\"haract'e'rs \{{datadog}} \[[x]] ${a} ()"`,
+		`datadog.monitor.name IN ("S\\pe\\cial \"C\"haract'e'rs \{{datadog}} \[[x]] ${a} ()")`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			predicate, err := Parse(query)
+			require.NoError(t, err)
+			assert.True(t, predicate.Matches(monitor))
+		})
+	}
+
+	predicate, err := Parse(`datadog.monitor.name="\{{datadog}}"`)
+	require.NoError(t, err)
+	assert.False(t, predicate.Matches(MapAttributes{"datadog.monitor.name": {`\{{datadog}}`}}),
+		"the backslash is the escape, not part of the value")
+}
+
 // An empty value list is unreachable through the grammar — `IN ()` does not parse — but the rule
 // still has to hold, because the platform can build such a predicate structurally and the
 // implementations must agree on what it means.

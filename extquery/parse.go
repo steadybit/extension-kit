@@ -5,6 +5,7 @@ package extquery
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/antlr4-go/antlr/v4"
@@ -203,12 +204,18 @@ func fieldName(ctx gen.IFieldNameContext) string {
 	return content(ctx.GetText(), ctx.QUOTED() != nil)
 }
 
+// escapedMarkerPattern matches an escaped marker (\{{key}}, \[[key]]), capturing the marker itself.
+var escapedMarkerPattern = regexp.MustCompile(`\\(\{\{[a-zA-Z0-9_.\-]+}}|\[\[[a-zA-Z0-9_.\-]+]])`)
+
 // content strips the quotes of a QUOTED token and unescapes the value, mirroring
-// TargetPredicateQueryLanguageVisitor#getContent / #unescapeValue.
+// TargetPredicateQueryLanguageVisitor#getContent / #unescapeValue. It then turns an escaped marker
+// into its literal text, as the platform does when it resolves the query's variables
+// (VariableUtils#interpolateVariables with removeEscapes), in the same order.
 func content(text string, quoted bool) string {
 	if quoted && len(text) >= 2 {
 		text = text[1 : len(text)-1]
 	}
 	text = strings.ReplaceAll(text, `\"`, `"`)
-	return strings.ReplaceAll(text, `\\`, `\`)
+	text = strings.ReplaceAll(text, `\\`, `\`)
+	return escapedMarkerPattern.ReplaceAllString(text, "$1")
 }
