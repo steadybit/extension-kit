@@ -45,6 +45,7 @@ jobs:
       snyk_command: ${{ inputs.command }}
       severity_threshold: ${{ inputs.severity_threshold }}
       target_ref: ${{ inputs.target_ref || github.ref_name }}
+      snyk_org: ${{ vars.SNYK_ORG_ID }}
     steps:
       - name: Checkout repository
         if: ${{ env.snyk_available == 'true' }}
@@ -65,11 +66,11 @@ jobs:
         continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: snyk "$snyk_command" --severity-threshold="$severity_threshold" --project-name="$GITHUB_REPOSITORY" --target-reference="$target_ref"
+        run: snyk "$snyk_command" --org="$snyk_org" --severity-threshold="$severity_threshold" --project-name="$GITHUB_REPOSITORY" --target-reference="$target_ref"
 
       - name: Snyk ${{ inputs.command }} docker image ${{ env.container_image }}
         if: ${{ env.snyk_available == 'true' }}
         continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: snyk container "$snyk_command" "$container_image" --file=Dockerfile --severity-threshold="$severity_threshold" --project-name="$GITHUB_REPOSITORY" --target-reference="$target_ref"
+        run: snyk container "$snyk_command" "$container_image" --org="$snyk_org" --file=Dockerfile --severity-threshold="$severity_threshold" --project-name="$GITHUB_REPOSITORY" --target-reference="$target_ref"
