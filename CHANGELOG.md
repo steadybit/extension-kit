@@ -2,6 +2,8 @@
 
 ## 1.13.1
 
+- fix(extquery): an escaped marker (`\{{key}}`, `\[[key]]`) is accepted and matches the literal text `{{key}}` / `[[key]]`, as in the platform. Before, a query containing one was rejected as using a platform variable, so a discovery include/exclude filter copied from Steadybit (e.g. a Datadog monitor name with Datadog's `{{…}}` template variables) stopped the extension from starting.
+
 - fix(exthttp): data race between `StopListen` (or the shutdown signal handler) and a server that is still starting. The global server wrapper was read and reset without holding a lock, so stopping the server before it began serving could also panic with a nil pointer dereference.
 
 ## 1.13.0

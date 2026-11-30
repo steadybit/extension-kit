@@ -65,7 +65,9 @@ problems at once.
 - **Variable (`{{key}}`) and template-placeholder (`[[key]]`) markers are rejected**, quoted or
   not. The grammar accepts them, but the platform resolves them against experiment and environment
   state an extension has no access to, so a query shipped inside an extension can never
-  legitimately contain one.
+  legitimately contain one. An escaped marker (`\{{key}}`, `\[[key]]`) is allowed and means the
+  literal text `{{key}}` / `[[key]]`, as in the platform — e.g. a Datadog monitor name carrying
+  Datadog's own template variables: `datadog.monitor.name="Error rate for \{{service.name}}"`.
 
 ## Evaluating
 

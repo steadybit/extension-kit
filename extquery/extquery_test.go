@@ -155,6 +155,27 @@ func TestValidate_rejectsPlatformMarkers(t *testing.T) {
 	}
 }
 
+// A backslash right before a marker escapes it: the query means the literal text, which the
+// platform never resolves, so an extension may use it (e.g. a Datadog monitor name with Datadog's own
+// {{…}} template variables). Only the escaped occurrence is exempt.
+func TestValidate_allowsEscapedMarkers(t *testing.T) {
+	for _, query := range []string{
+		`datadog.monitor.name~"\{{datadog}}"`,
+		`datadog.monitor.name~"\\{{datadog}}"`,
+		`k8s.deployment IN ("\[[deployment]]")`,
+		`name="\{{a}} and \[[b]]"`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			assert.NoError(t, Validate(query))
+		})
+	}
+
+	var parseErr *ParseError
+	require.ErrorAs(t, Validate(`name="\{{a}} and {{b}}"`), &parseErr)
+	assert.Contains(t, parseErr.Error(), "{{b}} is resolved by the platform")
+	assert.Equal(t, 17, parseErr.Column, "points at the unescaped marker, not the escaped one")
+}
+
 // A value that merely looks marker-ish is not a marker — the key charset comes from the grammar's
 // MARKER_CHAR fragment, so brackets around anything else stay ordinary text.
 func TestValidate_allowsNonMarkerBraces(t *testing.T) {

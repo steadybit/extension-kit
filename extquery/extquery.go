@@ -57,18 +57,23 @@ func Validate(query string) error {
 	return err
 }
 
-// rejectMarkers fails a query containing a variable or template-placeholder marker.
+// rejectMarkers fails a query containing a variable or template-placeholder marker. A marker with a
+// backslash right before it (\{{key}}, \[[key]]) is escaped: it stands for the literal text and is
+// not resolved, as in the platform's VariableUtils. Go's regexp has no lookbehind, so the preceding
+// character is checked here.
 func rejectMarkers(query string) error {
-	loc := markerPattern.FindStringIndex(query)
-	if loc == nil {
-		return nil
+	for _, loc := range markerPattern.FindAllStringIndex(query, -1) {
+		if loc[0] > 0 && query[loc[0]-1] == '\\' {
+			continue
+		}
+		line, column := position(query, loc[0])
+		return &ParseError{
+			Message: fmt.Sprintf("%s is resolved by the platform and cannot be used in a query defined by an extension", query[loc[0]:loc[1]]),
+			Line:    line,
+			Column:  column,
+		}
 	}
-	line, column := position(query, loc[0])
-	return &ParseError{
-		Message: fmt.Sprintf("%s is resolved by the platform and cannot be used in a query defined by an extension", query[loc[0]:loc[1]]),
-		Line:    line,
-		Column:  column,
-	}
+	return nil
 }
 
 // ValidateAll validates every query and joins the failures, so a caller checking a whole
