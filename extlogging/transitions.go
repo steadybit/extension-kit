@@ -115,19 +115,47 @@ var volatileParts = regexp.MustCompile(
 		`|\b[0-9a-f]{16,}\b` + // long hex ids
 		`|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?`) // timestamps
 
-// DefaultFingerprint decides whether two errors are the same: by the title of an ExtensionError in the chain, else by
-// the error text with request ids, UUIDs, long hex ids and timestamps masked. Cloud SDK errors carry a request id that
-// differs on every call; compared verbatim, every attempt would count as a different error and warn.
+// DefaultFingerprint decides whether two errors are the same: by the title and detail of an ExtensionError in the chain,
+// else by the error text, in both cases with request ids, UUIDs, long hex ids and timestamps masked. Cloud SDK errors
+// carry a request id that differs on every call; compared verbatim, every attempt would count as a different error and
+// warn. The detail counts because extensions usually keep the title fixed ("Failed to discover EC2 instances") and put
+// the cause, which may change, into the detail.
 func DefaultFingerprint(err error) string {
+	if extErr, found := extensionErrorIn(err); found {
+		if extErr == nil {
+			return nilExtensionError.Error()
+		}
+		detail := ""
+		if extErr.Detail != nil {
+			detail = *extErr.Detail
+		}
+		return volatileParts.ReplaceAllString(extErr.Title+"\x00"+detail, "…")
+	}
+	return volatileParts.ReplaceAllString(err.Error(), "…")
+}
+
+var nilExtensionError = errors.New("nil *ExtensionError")
+
+// extensionErrorIn returns the ExtensionError in err's chain; found with a nil result is a typed nil *ExtensionError,
+// whose Error() panics.
+func extensionErrorIn(err error) (*extension_kit.ExtensionError, bool) {
 	var ptr *extension_kit.ExtensionError
-	if errors.As(err, &ptr) && ptr != nil {
-		return ptr.Title
+	if errors.As(err, &ptr) {
+		return ptr, true
 	}
 	var val extension_kit.ExtensionError
 	if errors.As(err, &val) {
-		return val.Title
+		return &val, true
 	}
-	return volatileParts.ReplaceAllString(err.Error(), "…")
+	return nil, false
+}
+
+// loggable replaces a typed nil *ExtensionError, which would panic when logged, with a plain error saying what it was.
+func loggable(err error) error {
+	if extErr, found := extensionErrorIn(err); found && extErr == nil {
+		return nilExtensionError
+	}
+	return err
 }
 
 func (t *Transitions) clock() time.Time {
@@ -197,6 +225,7 @@ func (t *Transitions) Report(key string, err error) {
 		return
 	}
 	failingFor := t.clock().Sub(o.Since).Round(time.Second)
+	err = loggable(err)
 	event := log.WithLevel(o.Level()).Str("key", key).Int("attempts", o.Attempts)
 	switch o.Kind {
 	case Recovered:

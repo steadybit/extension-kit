@@ -174,13 +174,33 @@ func TestTransitions_requestIdsDoNotCountAsADifferentError(t *testing.T) {
 }
 
 func TestDefaultFingerprint(t *testing.T) {
-	assert.Equal(t, "Access denied",
-		DefaultFingerprint(extension_kit.ExtensionError{Title: "Access denied", Detail: new("request 1234 at 14:02")}))
-	assert.Equal(t, "Access denied", DefaultFingerprint(fmt.Errorf("discover: %w", &extension_kit.ExtensionError{Title: "Access denied"})))
+	assert.Equal(t,
+		DefaultFingerprint(extension_kit.ExtensionError{Title: "Access denied", Detail: new("RequestID: 1111aaaa, at 2026-12-01T14:02:03Z")}),
+		DefaultFingerprint(fmt.Errorf("discover: %w", &extension_kit.ExtensionError{Title: "Access denied", Detail: new("RequestID: 2222bbbb, at 2026-12-01T14:05:06Z")})),
+		"same title and detail apart from volatile parts, as a value or wrapped pointer")
+	assert.NotEqual(t,
+		DefaultFingerprint(extension_kit.ToError("Failed to discover EC2 instances", errors.New("AccessDenied"))),
+		DefaultFingerprint(extension_kit.ToError("Failed to discover EC2 instances", errors.New("dial tcp: i/o timeout"))),
+		"same title, different cause in the detail")
 	assert.Equal(t,
 		DefaultFingerprint(errors.New("GET /subscriptions failed: 403, X-Ms-Request-Id: 11111111-2222-3333-4444-555555555555 at 2026-12-01T14:02:03Z")),
 		DefaultFingerprint(errors.New("GET /subscriptions failed: 403, X-Ms-Request-Id: 99999999-8888-7777-6666-555555555555 at 2026-12-01T14:03:04.5Z")))
 	assert.NotEqual(t, DefaultFingerprint(errors.New("status 403")), DefaultFingerprint(errors.New("status 500")))
+}
+
+func TestTransitions_typedNilExtensionErrorDoesNotPanic(t *testing.T) {
+	read := captureLog(t)
+	tr, _ := newTestTransitions(15 * time.Minute)
+	var p *extension_kit.ExtensionError
+	var err error = p
+
+	assert.NotPanics(t, func() {
+		tr.Report("poll", err)
+		tr.Report("poll", err)
+	})
+
+	lines := read()
+	assert.Equal(t, []string{"warn", "debug"}, levels(lines))
 }
 
 func TestTransitions_customFingerprint(t *testing.T) {
