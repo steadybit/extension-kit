@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Steadybit GmbH
+
+package extlogging
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type logLine struct {
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+// captureLog sends the global logger to a buffer at debug level for the test, and returns a function reading the lines.
+func captureLog(t *testing.T) func() []logLine {
+	t.Helper()
+	var buf bytes.Buffer
+	previousLogger, previousLevel := log.Logger, zerolog.GlobalLevel()
+	log.Logger = zerolog.New(&buf)
+	zerolog.SetGlobalLevel(zerolog.DebugLevel)
+	t.Cleanup(func() {
+		log.Logger = previousLogger
+		zerolog.SetGlobalLevel(previousLevel)
+	})
+	return func() []logLine {
+		var lines []logLine
+		for _, raw := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
+			if len(raw) == 0 {
+				continue
+			}
+			var l logLine
+			require.NoError(t, json.Unmarshal(raw, &l))
+			lines = append(lines, l)
+		}
+		buf.Reset()
+		return lines
+	}
+}
+
+func newTestTransitions(reminder time.Duration) (*Transitions, *time.Time) {
+	now := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	tr := NewTransitions(reminder)
+	tr.now = func() time.Time { return now }
+	return tr, &now
+}
+
+func levels(lines []logLine) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, l.Level)
+	}
+	return out
+}
+
+func TestTransitions_warnsOnce_remindsWhileFailing_andReportsRecovery(t *testing.T) {
+	read := captureLog(t)
+	tr, now := newTestTransitions(15 * time.Minute)
+	denied := errors.New("403 Forbidden")
+	key := "discovery of EC2 instances in account 123"
+
+	tr.Report(key, denied)
+	first := read()
+	assert.Equal(t, []string{"warn"}, levels(first))
+	assert.Equal(t, key+" failed", first[0].Message)
+
+	// Every interval for 14 minutes: debug only.
+	for i := 0; i < 14; i++ {
+		*now = now.Add(time.Minute)
+		tr.Report(key, denied)
+	}
+	assert.Equal(t, []string{"debug"}, levels(read())[:1])
+
+	// 15 minutes after the last warning: one reminder.
+	*now = now.Add(time.Minute)
+	tr.Report(key, denied)
+	reminder := read()
+	assert.Equal(t, []string{"warn"}, levels(reminder))
+	assert.Equal(t, key+" still failing since 2026-12-01T14:00:00Z (16 attempts)", reminder[0].Message)
+
+	*now = now.Add(5 * time.Minute)
+	tr.Report(key, nil)
+	recovered := read()
+	assert.Equal(t, []string{"info"}, levels(recovered))
+	assert.Equal(t, key+" recovered after 20m0s (16 failed attempts)", recovered[0].Message)
+
+	// Success after success logs nothing; a new failure starts over with a warning.
+	tr.Report(key, nil)
+	assert.Empty(t, read())
+	tr.Report(key, denied)
+	assert.Equal(t, []string{"warn"}, levels(read()))
+}
+
+func TestTransitions_warnsAgainWhenTheErrorChanges(t *testing.T) {
+	read := captureLog(t)
+	tr, now := newTestTransitions(15 * time.Minute)
+
+	tr.Report("poll", errors.New("403 Forbidden"))
+	*now = now.Add(time.Minute)
+	tr.Report("poll", errors.New("503 Service Unavailable"))
+
+	lines := read()
+	assert.Equal(t, []string{"warn", "warn"}, levels(lines))
+	assert.Equal(t, "poll still failing, now with a different error", lines[1].Message)
+}
+
+func TestTransitions_keysAreIndependent(t *testing.T) {
+	read := captureLog(t)
+	tr, _ := newTestTransitions(15 * time.Minute)
+
+	tr.Report("account 1", errors.New("403"))
+	tr.Report("account 2", errors.New("403"))
+	tr.Report("account 1", nil)
+
+	assert.Equal(t, []string{"warn", "warn", "info"}, levels(read()))
+}
+
+func TestTransitions_observeReturnsTheOutcomeAndItsLevel_withoutLogging(t *testing.T) {
+	read := captureLog(t)
+	tr, now := newTestTransitions(10 * time.Minute)
+	denied := errors.New("403")
+
+	o := tr.Observe("poll", nil)
+	assert.Equal(t, Succeeded, o.Kind)
+	assert.Equal(t, zerolog.NoLevel, o.Level())
+
+	o = tr.Observe("poll", denied)
+	assert.Equal(t, Outcome{Kind: Failed, Since: *now, Attempts: 1}, o)
+	assert.Equal(t, zerolog.WarnLevel, o.Level())
+
+	*now = now.Add(time.Minute)
+	assert.Equal(t, zerolog.DebugLevel, tr.Observe("poll", denied).Level())
+
+	*now = now.Add(10 * time.Minute)
+	o = tr.Observe("poll", denied)
+	assert.Equal(t, StillFailing, o.Kind)
+	assert.Equal(t, 3, o.Attempts)
+
+	assert.Equal(t, FailedDifferently, tr.Observe("poll", errors.New("503")).Kind)
+
+	o = tr.Observe("poll", nil)
+	assert.Equal(t, Recovered, o.Kind)
+	assert.Equal(t, 4, o.Attempts)
+	assert.Equal(t, zerolog.InfoLevel, o.Level())
+
+	assert.Empty(t, read())
+}
+
+func TestTransitions_noReminderWhenDisabled(t *testing.T) {
+	read := captureLog(t)
+	tr, now := newTestTransitions(0)
+
+	tr.Report("poll", errors.New("403"))
+	*now = now.Add(24 * time.Hour)
+	tr.Report("poll", errors.New("403"))
+
+	assert.Equal(t, []string{"warn", "debug"}, levels(read()))
+}

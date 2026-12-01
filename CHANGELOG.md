@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.2
+
+- feat: `AsExtensionError(err, defaultTitle)` returns the `ExtensionError` in an error's chain however it was returned (as a value like `ToError` returns, as a pointer, or wrapped with `%w`), or wraps a plain error under `defaultTitle` with its text as the detail. The SDKs use it so the title an extension chose reaches the user instead of a generic one.
+- fix: `WrapError` also finds an `ExtensionError` returned as a value or wrapped as one. Before, it used the error's whole text as the title.
+- feat(extlogging): `Transitions` / `ReportTransition` log a recurring operation (a discovery, a poll loop) by key: WARN on the first failure and when the error changes, a reminder WARN every 15 minutes while it keeps failing with the same error, INFO once on recovery, and DEBUG for everything else. A failure stays visible in the log without a line on every interval. `Transitions.Observe` returns the decision and its level instead of logging, for callers that log their own line with more context.
+
 ## 1.13.1
 
 - fix(extquery): an escaped marker (`\{{key}}`, `\[[key]]`) is accepted and matches the literal text `{{key}}` / `[[key]]`, as in the platform. Before, a query containing one was rejected as using a platform variable, so a discovery include/exclude filter copied from Steadybit (e.g. a Datadog monitor name with Datadog's `{{…}}` template variables) stopped the extension from starting.
