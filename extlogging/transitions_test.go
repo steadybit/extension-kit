@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	extension_kit "github.com/steadybit/extension-kit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,6 +155,66 @@ func TestTransitions_observeReturnsTheOutcomeAndItsLevel_withoutLogging(t *testi
 	assert.Equal(t, zerolog.InfoLevel, o.Level())
 
 	assert.Empty(t, read())
+}
+
+func TestTransitions_requestIdsDoNotCountAsADifferentError(t *testing.T) {
+	read := captureLog(t)
+	tr, now := newTestTransitions(15 * time.Minute)
+	aws := func(requestId string) error {
+		return fmt.Errorf("operation error EC2: DescribeInstances, https response error StatusCode: 403, RequestID: %s, api error UnauthorizedOperation: not authorized", requestId)
+	}
+
+	tr.Report("ec2", aws("5f1c2a9e-0b7d-4c1e-9a55-1d2f3e4a5b6c"))
+	*now = now.Add(time.Minute)
+	tr.Report("ec2", aws("8d0e7f3a-1c2b-4d5e-8f9a-0b1c2d3e4f5a"))
+	*now = now.Add(time.Minute)
+	tr.Report("ec2", errors.New("operation error EC2: DescribeInstances, https response error StatusCode: 500, RequestID: abc, api error InternalError"))
+
+	assert.Equal(t, []string{"warn", "debug", "warn"}, levels(read()))
+}
+
+func TestDefaultFingerprint(t *testing.T) {
+	assert.Equal(t, "Access denied",
+		DefaultFingerprint(extension_kit.ExtensionError{Title: "Access denied", Detail: new("request 1234 at 14:02")}))
+	assert.Equal(t, "Access denied", DefaultFingerprint(fmt.Errorf("discover: %w", &extension_kit.ExtensionError{Title: "Access denied"})))
+	assert.Equal(t,
+		DefaultFingerprint(errors.New("GET /subscriptions failed: 403, X-Ms-Request-Id: 11111111-2222-3333-4444-555555555555 at 2026-12-01T14:02:03Z")),
+		DefaultFingerprint(errors.New("GET /subscriptions failed: 403, X-Ms-Request-Id: 99999999-8888-7777-6666-555555555555 at 2026-12-01T14:03:04.5Z")))
+	assert.NotEqual(t, DefaultFingerprint(errors.New("status 403")), DefaultFingerprint(errors.New("status 500")))
+}
+
+func TestTransitions_customFingerprint(t *testing.T) {
+	read := captureLog(t)
+	tr, _ := newTestTransitions(15 * time.Minute)
+	tr.Fingerprint = func(error) string { return "always the same" }
+
+	tr.Report("poll", errors.New("403"))
+	tr.Report("poll", errors.New("500"))
+
+	assert.Equal(t, []string{"warn", "debug"}, levels(read()))
+}
+
+func TestTransitions_zeroValueIsUsable(t *testing.T) {
+	read := captureLog(t)
+	var tr Transitions
+
+	tr.Report("poll", errors.New("403"))
+	tr.Report("poll", errors.New("403"))
+	tr.Report("poll", nil)
+
+	assert.Equal(t, []string{"warn", "debug", "info"}, levels(read()))
+}
+
+func TestTransitions_forgetDropsAFailingKeySilently(t *testing.T) {
+	read := captureLog(t)
+	tr, _ := newTestTransitions(15 * time.Minute)
+
+	tr.Report("execution 42 poll", errors.New("403"))
+	tr.Forget("execution 42 poll")
+	tr.Report("execution 42 poll", nil)
+
+	assert.Equal(t, []string{"warn"}, levels(read()), "no recovery line after Forget")
+	assert.Empty(t, tr.failing)
 }
 
 func TestTransitions_noReminderWhenDisabled(t *testing.T) {
