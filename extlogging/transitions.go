@@ -117,7 +117,7 @@ var volatileParts = regexp.MustCompile(
 		`|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?`) // timestamps
 
 // DefaultFingerprint decides whether two errors are the same: by the title and detail of an ExtensionError in the chain,
-// else by the error text, in both cases with request ids, UUIDs, long hex ids and timestamps masked. Cloud SDK errors
+// else by the error text, in both cases with request ids, UUIDs, long hex ids, timestamps and the local port of a connection masked. Cloud SDK errors
 // carry a request id that differs on every call; compared verbatim, every attempt would count as a different error and
 // warn. The detail counts because extensions usually keep the title fixed ("Failed to discover EC2 instances") and put
 // the cause, which may change, into the detail.
