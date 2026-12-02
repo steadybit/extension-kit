@@ -113,6 +113,7 @@ var volatileParts = regexp.MustCompile(
 	`(?i)(request[-_ ]?id|x-ms-request-id|correlation[-_ ]?id|trace[-_ ]?id)["'=:\s]+[^\s,;)"']+` + // AWS, Azure, GCP request ids
 		`|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}` + // UUIDs
 		`|\b[0-9a-f]{16,}\b` + // long hex ids
+		`|:\d{1,5}->` + // the ephemeral local port of a connection: "read tcp 10.0.0.5:54321->52.94.1.2:443"
 		`|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?`) // timestamps
 
 // DefaultFingerprint decides whether two errors are the same: by the title and detail of an ExtensionError in the chain,
@@ -123,7 +124,7 @@ var volatileParts = regexp.MustCompile(
 func DefaultFingerprint(err error) string {
 	if extErr, found := extensionErrorIn(err); found {
 		if extErr == nil {
-			return nilExtensionError.Error()
+			return errNilExtensionError.Error()
 		}
 		detail := ""
 		if extErr.Detail != nil {
@@ -134,7 +135,7 @@ func DefaultFingerprint(err error) string {
 	return volatileParts.ReplaceAllString(err.Error(), "…")
 }
 
-var nilExtensionError = errors.New("nil *ExtensionError")
+var errNilExtensionError = errors.New("nil *ExtensionError")
 
 // extensionErrorIn returns the ExtensionError in err's chain; found with a nil result is a typed nil *ExtensionError,
 // whose Error() panics.
@@ -153,7 +154,7 @@ func extensionErrorIn(err error) (*extension_kit.ExtensionError, bool) {
 // loggable replaces a typed nil *ExtensionError, which would panic when logged, with a plain error saying what it was.
 func loggable(err error) error {
 	if extErr, found := extensionErrorIn(err); found && extErr == nil {
-		return nilExtensionError
+		return errNilExtensionError
 	}
 	return err
 }

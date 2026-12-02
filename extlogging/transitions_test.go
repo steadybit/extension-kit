@@ -185,6 +185,14 @@ func TestDefaultFingerprint(t *testing.T) {
 	assert.Equal(t,
 		DefaultFingerprint(errors.New("GET /subscriptions failed: 403, X-Ms-Request-Id: 11111111-2222-3333-4444-555555555555 at 2026-12-01T14:02:03Z")),
 		DefaultFingerprint(errors.New("GET /subscriptions failed: 403, X-Ms-Request-Id: 99999999-8888-7777-6666-555555555555 at 2026-12-01T14:03:04.5Z")))
+	assert.Equal(t,
+		DefaultFingerprint(errors.New(`Get "https://ec2.eu-west-1.amazonaws.com/": read tcp 10.0.0.5:54321->52.94.1.2:443: read: connection reset by peer`)),
+		DefaultFingerprint(errors.New(`Get "https://ec2.eu-west-1.amazonaws.com/": read tcp 10.0.0.5:54399->52.94.1.2:443: read: connection reset by peer`)),
+		"the ephemeral local port changes with every connection")
+	assert.NotEqual(t,
+		DefaultFingerprint(errors.New("dial tcp 52.94.1.2:443: i/o timeout")),
+		DefaultFingerprint(errors.New("dial tcp 52.94.1.3:443: i/o timeout")),
+		"a different remote address is a different error")
 	assert.NotEqual(t, DefaultFingerprint(errors.New("status 403")), DefaultFingerprint(errors.New("status 500")))
 }
 
