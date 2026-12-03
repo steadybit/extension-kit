@@ -37,8 +37,8 @@ in lowercase. This follows the
 ## Punctuation
 
 - **Labels, names and titles don't end with a full stop**: `Latency`, `Response status`, `Block traffic`.
-- **Descriptions are complete sentences** and end with a full stop, or with a question mark when they ask the user
-  something: `Latency to add before forwarding to the dependency.`, `How long should the fault be injected?`
+- **Descriptions end with a full stop**, or with a question mark when they ask the user something. Short phrases are
+  fine: `Latency to add before forwarding to the dependency.`, `How long should the fault be injected?`
 
 ## Which texts this applies to
 
