@@ -80,6 +80,14 @@ on:
         required: false
         description: |
           pattern to download coverage artifacts
+      wait_for_jobs:
+        type: string
+        required: false
+        default: ''
+        description: |
+          Name prefix of jobs of the calling workflow, e.g. "E2E Tests", that the audit waits for.
+          Use it instead of making the whole workflow call need them: the docker image build then
+          starts right away, in parallel with them. The audit fails if one of them did not succeed.
     secrets:
       MAVEN_GPG_PRIVATE_KEY:
         required: false
@@ -101,8 +109,53 @@ on:
         description: Identity provider to use to be able to push to gcp artifact registry
 
 jobs:
+  # A job of a called workflow cannot need a job of the calling workflow, so the audit waits for
+  # them (wait_for_jobs) by polling the jobs of this run. Without wait_for_jobs it ends right away.
+  wait-for-jobs:
+    name: Wait for caller jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the jobs named "${{ inputs.wait_for_jobs }}*"
+        if: ${{ inputs.wait_for_jobs != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAIT_FOR_JOBS: ${{ inputs.wait_for_jobs }}
+        run: |
+          missing_polls=0
+          while true; do
+            # filter=latest: a re-run attempt reports the jobs it did not re-run with their earlier result.
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name | startswith(env.WAIT_FOR_JOBS)) | {name, status, conclusion}]')
+            total=$(jq length <<<"$jobs")
+            if [ "$total" -eq 0 ]; then
+              # Jobs can appear a few seconds after this one started.
+              missing_polls=$((missing_polls + 1))
+              if [ "$missing_polls" -ge 6 ]; then
+                echo "::error::No job of this run is named \"$WAIT_FOR_JOBS*\""
+                exit 1
+              fi
+            else
+              failed=$(jq -r '.[] | select(.status == "completed" and .conclusion != "success") | "\(.name): \(.conclusion)"' <<<"$jobs")
+              if [ -n "$failed" ]; then
+                echo "::error::A job the audit waits for did not succeed: $failed"
+                exit 1
+              fi
+              pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$jobs")
+              if [ "$pending" -eq 0 ]; then
+                echo "All $total jobs named \"$WAIT_FOR_JOBS*\" succeeded"
+                exit 0
+              fi
+              echo "$pending of $total jobs named \"$WAIT_FOR_JOBS*\" still running"
+            fi
+            sleep 20
+          done
+
   audit:
     name: Audit
+    needs: [wait-for-jobs]
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 60
     permissions:
