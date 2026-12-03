@@ -363,7 +363,7 @@ jobs:
           # Layers are cached in the GitHub Actions cache. Only main writes it: pull requests and tags can
           # read the cache of the default branch, so they reuse its layers without filling the cache quota.
           cache-from: type=gha
-          cache-to: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
           platforms: linux/amd64,linux/arm64
           build-args: |
             BUILD_SNAPSHOT=${{ !startsWith(github.ref, 'refs/tags/') }}
