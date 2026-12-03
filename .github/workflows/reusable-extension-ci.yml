@@ -80,6 +80,14 @@ on:
         required: false
         description: |
           pattern to download coverage artifacts
+      e2e_runtimes:
+        type: string
+        required: false
+        default: ''
+        description: |
+          JSON list of runtimes to run the E2E tests with, e.g. '["docker", "containerd", "cri-o"]'.
+          When set, `make e2e-test` runs once per runtime (E2E_RUNTIMES=<runtime>), in parallel with the
+          image build, and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
     secrets:
       MAVEN_GPG_PRIVATE_KEY:
         required: false
@@ -101,8 +109,61 @@ on:
         description: Identity provider to use to be able to push to gcp artifact registry
 
 jobs:
+  # Runs even without e2e_runtimes, as one job that does nothing: a skipped job would make GitHub skip
+  # every job downstream of the audit too, whatever their own result.
+  e2e-tests:
+    name: E2E Tests (${{ matrix.e2e-runtime }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        e2e-runtime: ${{ fromJSON(inputs.e2e_runtimes || '["none"]') }}
+    steps:
+      - name: Checkout repository
+        if: ${{ inputs.e2e_runtimes != '' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Remove non-semver tags (from helmchart) for goreleaser to work properly
+        if: ${{ inputs.e2e_runtimes != '' }}
+        run: |
+          git tag -d $(git tag -l | grep -v "^v[0-9]*.[0-9]*.[0-9]*")
+
+      - uses: actions/setup-go@v7
+        if: ${{ inputs.e2e_runtimes != '' }}
+        with:
+          go-version: ${{ inputs.go_version }}
+          check-latest: true
+
+      - name: Prepare audit
+        if: ${{ inputs.e2e_runtimes != '' && inputs.run_make_prepare_audit }}
+        run: |
+          make prepare_audit
+
+      - name: E2E tests
+        if: ${{ inputs.e2e_runtimes != '' }}
+        env:
+          E2E_RUNTIMES: ${{ matrix.e2e-runtime }}
+        run: |
+          go mod download
+          make e2e-test
+
+      - name: Upload test coverage
+        if: ${{ inputs.e2e_runtimes != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-coverage-${{ matrix.e2e-runtime }}
+          path: e2e/e2e-coverage-*.out
+          if-no-files-found: error
+          retention-days: 3
+
   audit:
     name: Audit
+    needs: [e2e-tests]
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 60
     permissions:
@@ -179,16 +240,21 @@ jobs:
         env:
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
 
+  # The image is built while the audit runs and is pushed under a staging tag only (build-<sha>-<run id>).
+  # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit passed,
+  # so an image that failed the audit is never published. The ghcr cleanup removes the staging tags
+  # after 30 days.
   build-images:
     name: Build Docker Images
-    needs: [audit]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
       packages: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      image_version: ${{ steps.compute_version.outputs.version }}
+      image_digest: ${{ steps.build.outputs.digest }}
       version_bump_available: ${{ env.version_bump_available }}
     env:
       version_bump_available: ${{ (inputs.VERSION_BUMPER_APPID != '' && secrets.VERSION_BUMPER_SECRET  != '') && 'true' || 'false' }}
@@ -220,6 +286,9 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Computed version: ${VERSION}"
+          # Passed as APT_REFRESH: a Dockerfile that declares it before its apt-get layers gets them
+          # rebuilt once a day, so cached layers still pick up the package upgrades.
+          echo "build_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4 # NOSONAR githubactions:S7637 - verified action creator
@@ -250,11 +319,13 @@ jobs:
           push: false
           load: true
           tags: ghcr.io/${{ github.repository }}:rc
+          cache-from: type=gha
           build-args: |
             BUILD_SNAPSHOT=${{ !startsWith(github.ref, 'refs/tags/') }}
             NAME=${{ github.repository }}
             VERSION=${{ steps.compute_version.outputs.version }}
             REVISION=${{ github.sha }}
+            APT_REFRESH=${{ steps.compute_version.outputs.build_date }}
 
       - name: "[release] Set up Snyk CLI"
         if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' }}
@@ -281,28 +352,72 @@ jobs:
 #        env:
 #            SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build and push Docker image (staging tag)
+        id: build
         uses: docker/build-push-action@v7 # NOSONAR githubactions:S7637 - verified action creator
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: ./
           push: true
-          tags: |
-            ${{ steps.meta.outputs.tags }}
-            ${{ !startsWith(github.ref, 'refs/tags/') && format('ghcr.io/{0}:{1}', github.repository, steps.compute_version.outputs.version) || '' }}
+          # The run id keeps two runs of the same commit (a push to main and a release tag) apart.
+          tags: ghcr.io/${{ github.repository }}:build-${{ github.sha }}-${{ github.run_id }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Layers are cached in the GitHub Actions cache. Only main writes it: pull requests and tags can
+          # read the cache of the default branch, so they reuse its layers without filling the cache quota.
+          cache-from: type=gha
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
           platforms: linux/amd64,linux/arm64
           build-args: |
             BUILD_SNAPSHOT=${{ !startsWith(github.ref, 'refs/tags/') }}
             NAME=${{ github.repository }}
             VERSION=${{ steps.compute_version.outputs.version }}
             REVISION=${{ github.sha }}
+            APT_REFRESH=${{ steps.compute_version.outputs.build_date }}
+
+  publish-images:
+    name: Publish Docker Images
+    needs: [audit, build-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4 # NOSONAR githubactions:S7637 - verified action creator
+
+      - name: Log in to the container registry
+        uses: docker/login-action@v4 # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags) for Docker
+        id: meta
+        uses: docker/metadata-action@v6 # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          images: ghcr.io/${{ github.repository }}
+
+      - name: Tag the audited image
+        # Copies the manifest this run built to the real tags, without rebuilding or pulling the image. It is
+        # addressed by its digest, which no other run (or re-run) pushing to the staging tag can change.
+        env:
+          STAGING_IMAGE: ghcr.io/${{ github.repository }}@${{ needs.build-images.outputs.image_digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          VERSION_TAG: ${{ !startsWith(github.ref, 'refs/tags/') && format('ghcr.io/{0}:{1}', github.repository, needs.build-images.outputs.image_version) || '' }}
+        run: |
+          args=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then args+=(--tag "$tag"); fi
+          done <<< "$TAGS"$'\n'"$VERSION_TAG"
+          docker buildx imagetools create "${args[@]}" "$STAGING_IMAGE"
 
       - name: "[release] Create Github Release"
         # If build_linux_packages is true, goreleaser will create the release
         if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.build_linux_packages }}
-        run: gh release create ${{ github.ref_name }} --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -310,7 +425,7 @@ jobs:
     name: "[Release] Snyk Monitor latest"
     uses: steadybit/extension-kit/.github/workflows/reusable-snyk-scan.yml@main  # NOSONAR githubactions:S7637 - our own action
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: [build-images]
+    needs: [publish-images]
     with:
       command: monitor
       container_image: ghcr.io/${{ github.repository }}:latest
@@ -432,7 +547,7 @@ jobs:
 
   bump-chart-version:
     name: Bump Chart Patch Version on main branch
-    needs: [build-images]
+    needs: [build-images, publish-images]
     if: needs.build-images.outputs.version_bump_available == 'true' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -532,7 +647,7 @@ jobs:
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
       && needs.build-images.outputs.version_bump_available == 'true'
       && inputs.restart_test_environments
-    needs: [build-images]
+    needs: [build-images, publish-images]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions: {}
@@ -558,7 +673,7 @@ jobs:
   check-go-package:
     name: Check Module Download on Tag
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build-images]
+    needs: [build-images, publish-images]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
