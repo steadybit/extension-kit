@@ -80,14 +80,14 @@ on:
         required: false
         description: |
           pattern to download coverage artifacts
-      wait_for_jobs:
+      e2e_runtimes:
         type: string
         required: false
         default: ''
         description: |
-          Name prefix of jobs of the calling workflow, e.g. "E2E Tests", that the audit waits for.
-          Use it instead of making the whole workflow call need them: the docker image build then
-          starts right away, in parallel with them. The audit fails if one of them did not succeed.
+          JSON list of runtimes to run the E2E tests with, e.g. '["docker", "containerd", "cri-o"]'.
+          When set, `make e2e-test` runs once per runtime (E2E_RUNTIMES=<runtime>), in parallel with the
+          image build, and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
     secrets:
       MAVEN_GPG_PRIVATE_KEY:
         required: false
@@ -109,53 +109,61 @@ on:
         description: Identity provider to use to be able to push to gcp artifact registry
 
 jobs:
-  # A job of a called workflow cannot need a job of the calling workflow, so the audit waits for
-  # them (wait_for_jobs) by polling the jobs of this run. Without wait_for_jobs it ends right away.
-  wait-for-jobs:
-    name: Wait for caller jobs
+  # Runs even without e2e_runtimes, as one job that does nothing: a skipped job would make GitHub skip
+  # every job downstream of the audit too, whatever their own result.
+  e2e-tests:
+    name: E2E Tests (${{ matrix.e2e-runtime }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
-      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        e2e-runtime: ${{ fromJSON(inputs.e2e_runtimes || '["none"]') }}
     steps:
-      - name: Wait for the jobs named "${{ inputs.wait_for_jobs }}*"
-        if: ${{ inputs.wait_for_jobs != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_FOR_JOBS: ${{ inputs.wait_for_jobs }}
+      - name: Checkout repository
+        if: ${{ inputs.e2e_runtimes != '' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Remove non-semver tags (from helmchart) for goreleaser to work properly
+        if: ${{ inputs.e2e_runtimes != '' }}
         run: |
-          missing_polls=0
-          while true; do
-            # filter=latest: a re-run attempt reports the jobs it did not re-run with their earlier result.
-            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
-              --jq '[.jobs[] | select(.name | startswith(env.WAIT_FOR_JOBS)) | {name, status, conclusion}]')
-            total=$(jq length <<<"$jobs")
-            if [ "$total" -eq 0 ]; then
-              # Jobs can appear a few seconds after this one started.
-              missing_polls=$((missing_polls + 1))
-              if [ "$missing_polls" -ge 6 ]; then
-                echo "::error::No job of this run is named \"$WAIT_FOR_JOBS*\""
-                exit 1
-              fi
-            else
-              failed=$(jq -r '.[] | select(.status == "completed" and .conclusion != "success") | "\(.name): \(.conclusion)"' <<<"$jobs")
-              if [ -n "$failed" ]; then
-                echo "::error::A job the audit waits for did not succeed: $failed"
-                exit 1
-              fi
-              pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$jobs")
-              if [ "$pending" -eq 0 ]; then
-                echo "All $total jobs named \"$WAIT_FOR_JOBS*\" succeeded"
-                exit 0
-              fi
-              echo "$pending of $total jobs named \"$WAIT_FOR_JOBS*\" still running"
-            fi
-            sleep 20
-          done
+          git tag -d $(git tag -l | grep -v "^v[0-9]*.[0-9]*.[0-9]*")
+
+      - uses: actions/setup-go@v7
+        if: ${{ inputs.e2e_runtimes != '' }}
+        with:
+          go-version: ${{ inputs.go_version }}
+          check-latest: true
+
+      - name: Prepare audit
+        if: ${{ inputs.e2e_runtimes != '' && inputs.run_make_prepare_audit }}
+        run: |
+          make prepare_audit
+
+      - name: E2E tests
+        if: ${{ inputs.e2e_runtimes != '' }}
+        env:
+          E2E_RUNTIMES: ${{ matrix.e2e-runtime }}
+        run: |
+          go mod download
+          make e2e-test
+
+      - name: Upload test coverage
+        if: ${{ inputs.e2e_runtimes != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-coverage-${{ matrix.e2e-runtime }}
+          path: e2e/e2e-coverage-*.out
+          if-no-files-found: error
+          retention-days: 3
 
   audit:
     name: Audit
-    needs: [wait-for-jobs]
+    needs: [e2e-tests]
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 60
     permissions:
