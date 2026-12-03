@@ -6,7 +6,7 @@ text consistent across all extensions, whichever kit it comes from.
 
 - [Capitalization](#capitalization)
 - [Punctuation](#punctuation)
-- [Which fields this applies to](#which-fields-this-applies-to)
+- [Which texts this applies to](#which-texts-this-applies-to)
 - [Reliability Hub](#reliability-hub)
 
 ## Capitalization
@@ -40,24 +40,15 @@ in lowercase. This follows the
 - **Descriptions are complete sentences** and end with a full stop, or with a question mark when they ask the user
   something: `Latency to add before forwarding to the dependency.`, `How long should the fault be injected?`
 
-## Which fields this applies to
+## Which texts this applies to
 
-Every text field that a user can read. The ones you will write most often:
-
-| Kit | Fields |
-|---|---|
-| [ActionKit](https://github.com/steadybit/action-kit) | action `label`, `description`, `category`, `technology`; parameter `label`, `description`, `group` and `deprecationMessage`; parameter group `name` and `description`; option `label`; target selection template `label` and `description`; hint `content`; widget `title`; artifact `label`; message and summary texts |
-| [DiscoveryKit](https://github.com/steadybit/discovery-kit) | target type `label.one` / `label.other` and `category`; attribute `label.one` / `label.other` |
-| [AdviceKit](https://github.com/steadybit/advice-kit) | advice `label` and `category`; `summary`, `motivation` and `instruction` texts; validation `name`, `shortDescription` and `description` |
-| all kits | error `title` and `detail` |
-
-Identifiers aren't text for users and keep their own rules: IDs, parameter and attribute names (`k8s.cluster-name`),
-enum values and option values.
+These rules apply to every text that users read: labels, descriptions, categories, hints, widget titles, error
+messages and so on. Identifiers aren't text for users and keep their own rules: IDs, parameter and attribute names
+(`k8s.cluster-name`), enum values and option values.
 
 ## Reliability Hub
 
 The [Reliability Hub](https://hub.steadybit.com) describes every extension, action, target type and advice again, in
 [reliability-hub-db](https://github.com/steadybit/reliability-hub-db). Labels there must match the labels in the
-extension's code, so change both together. The hub checks its content against these rules on every pull request;
-the product names that keep their casing are listed in its
-[`content_lint.py`](https://github.com/steadybit/reliability-hub-db/blob/main/.github/scripts/content_lint.py).
+extension's code, so change both together. See its
+[content conventions](https://github.com/steadybit/reliability-hub-db/blob/main/CONVENTIONS.md).
