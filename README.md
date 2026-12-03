@@ -6,6 +6,12 @@ Through kits like ActionKit and DiscoveryKit, Steadybit can be extended with new
 called extensions. ExtensionKit
 contains helpful utilities and best practices for extension authors leveraging the Go programming language.
 
+## Wording
+
+Labels, descriptions and other texts an extension reports are shown to users. Follow the
+[wording guide](docs/wording.md): sentence case, product names in their vendor's spelling, and when to end with a
+full stop.
+
 ## Installation
 
 Add the following to your `go.mod` file:
