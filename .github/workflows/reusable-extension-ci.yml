@@ -240,7 +240,7 @@ jobs:
         env:
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
 
-  # The image is built while the audit runs and is pushed under a staging tag only (build-<sha>).
+  # The image is built while the audit runs and is pushed under a staging tag only (build-<sha>-<run id>).
   # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit passed,
   # so an image that failed the audit is never published. The ghcr cleanup removes the staging tags
   # after 30 days.
@@ -254,6 +254,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       image_version: ${{ steps.compute_version.outputs.version }}
+      image_digest: ${{ steps.build.outputs.digest }}
       version_bump_available: ${{ env.version_bump_available }}
     env:
       version_bump_available: ${{ (inputs.VERSION_BUMPER_APPID != '' && secrets.VERSION_BUMPER_SECRET  != '') && 'true' || 'false' }}
@@ -352,13 +353,15 @@ jobs:
 #            SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
       - name: Build and push Docker image (staging tag)
+        id: build
         uses: docker/build-push-action@v7 # NOSONAR githubactions:S7637 - verified action creator
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: ./
           push: true
-          tags: ghcr.io/${{ github.repository }}:build-${{ github.sha }}
+          # The run id keeps two runs of the same commit (a push to main and a release tag) apart.
+          tags: ghcr.io/${{ github.repository }}:build-${{ github.sha }}-${{ github.run_id }}
           labels: ${{ steps.meta.outputs.labels }}
           # Layers are cached in the GitHub Actions cache. Only main writes it: pull requests and tags can
           # read the cache of the default branch, so they reuse its layers without filling the cache quota.
@@ -398,9 +401,10 @@ jobs:
           images: ghcr.io/${{ github.repository }}
 
       - name: Tag the audited image
-        # Copies the manifest of the staging tag to the real tags, without rebuilding or pulling the image.
+        # Copies the manifest this run built to the real tags, without rebuilding or pulling the image. It is
+        # addressed by its digest, which no other run (or re-run) pushing to the staging tag can change.
         env:
-          STAGING_IMAGE: ghcr.io/${{ github.repository }}:build-${{ github.sha }}
+          STAGING_IMAGE: ghcr.io/${{ github.repository }}@${{ needs.build-images.outputs.image_digest }}
           TAGS: ${{ steps.meta.outputs.tags }}
           VERSION_TAG: ${{ !startsWith(github.ref, 'refs/tags/') && format('ghcr.io/{0}:{1}', github.repository, needs.build-images.outputs.image_version) || '' }}
         run: |
