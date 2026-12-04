@@ -49,7 +49,7 @@ func WrapError(err error) *ExtensionError {
 	}
 	if extErr, found := findExtensionError(err); found {
 		if extErr == nil {
-			return &ExtensionError{Title: "unknown error"}
+			return &ExtensionError{Title: "Unknown error"}
 		}
 		return extErr
 	}

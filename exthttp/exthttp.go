@@ -75,7 +75,7 @@ func PanicRecovery(next http.Handler) http.Handler {
 		defer func() {
 			if err := recover(); err != nil {
 				log.Error().Msgf("Panic: %v\n %s", err, string(debug.Stack()))
-				response := extension_kit.ToError("Internal Server Error", nil)
+				response := extension_kit.ToError("Internal server error", nil)
 				response.Detail = new(fmt.Sprintf("Panic: %v", err))
 				WriteError(w, response)
 			}
