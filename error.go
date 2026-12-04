@@ -61,7 +61,7 @@ func WrapError(err error) *ExtensionError {
 //
 // It finds an ExtensionError however it was returned: as a value (what ToError returns), as a pointer, or wrapped with
 // %w. Use it wherever an error is turned into a response, so the title an extension chose reaches the user instead of a
-// generic one like "Failed to start action.". When the ExtensionError is wrapped, the wrapping text is not added: the
+// generic one like "Failed to start action". When the ExtensionError is wrapped, the wrapping text is not added: the
 // title and detail the extension set are what users see. A typed nil *ExtensionError gets just defaultTitle.
 func AsExtensionError(err error, defaultTitle string) *ExtensionError {
 	if err == nil {
