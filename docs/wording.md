@@ -27,7 +27,7 @@ in lowercase. This follows the
   `Datadog monitor`, `Grafana alert rule`, `AWS account`, `New Relic account ID`.
 - **Acronyms stay in capitals**: `HTTP`, `CPU`, `DNS`, `TLS`, `ID`.
 - **Resources inside a product are ordinary words**, even when the product names them as a type: `Kubernetes pod`,
-  `Drain a Kubernetes node.`, `Find pods by cluster, namespace and deployment.`, `ECS task`, `Lambda function`,
+  `Drain a Kubernetes node.`, `Find pods by cluster, namespace and deployment`, `ECS task`, `Lambda function`,
   `S3 bucket`. Only the product or service name keeps the vendor's spelling, also when it sounds like its resource:
   `Azure Virtual Machines` (the service), but `virtual machine` (the resource).
 - **Words with a capital inside keep their spelling** everywhere, never lowercased or split into words: `DaemonSet`,
@@ -40,6 +40,8 @@ in lowercase. This follows the
 - **Labels, names and titles don't end with a full stop**: `Latency`, `Response status`, `Block traffic`.
 - **Descriptions end with a full stop**, or with a question mark when they ask the user something. Short phrases are
   fine: `Latency to add before forwarding to the dependency.`, `How long should the fault be injected?`
+- **Descriptions of target selection templates** (shown with the "Prefill query with" links) are short phrases without
+  a full stop: `Find pods by cluster, namespace and deployment`.
 - **Error titles are titles**: short, no full stop: `Failed to start action`, `Process is required`. Put the
   explanation into the error's detail.
 - **Error details written for users end with a full stop**: `Set either a PID or a process name.` A detail that passes
