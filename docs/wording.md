@@ -26,12 +26,13 @@ in lowercase. This follows the
   `Azure Service Bus`, `gRPC`, `k6`, `PromQL`, `.NET`, `NGINX`. Generic words around them are lowercase:
   `Datadog monitor`, `Grafana alert rule`, `AWS account`, `New Relic account ID`.
 - **Acronyms stay in capitals**: `HTTP`, `CPU`, `DNS`, `TLS`, `ID`.
-- **Kubernetes API kinds keep their spelling** (UpperCamelCase, never split into words), as in the
-  [Kubernetes style guide](https://kubernetes.io/docs/contribute/style/style-guide/#use-upper-camel-case-for-api-objects):
-  `Pod`, `Node`, `Namespace`, `Deployment`, `DaemonSet`, `StatefulSet`, `ReplicaSet`, `Service`, `Ingress`, `Job`,
-  `CronJob`, `ConfigMap`, `Secret`, `HorizontalPodAutoscaler`. Words that aren't API kinds are lowercase: `cluster`,
-  `container`, `workload`, `node pool`, `probe`. So: `Kubernetes cluster`, `Kubernetes Deployment`,
-  `Expected Pod startup time`.
+- **Resources inside a product are ordinary words**, even when the product names them as a type: `Kubernetes pod`,
+  `Drain a Kubernetes node.`, `Find pods by cluster, namespace and deployment.`, `ECS task`, `Lambda function`,
+  `S3 bucket`. Only the product or service name keeps the vendor's spelling, also when it sounds like its resource:
+  `Azure Virtual Machines` (the service), but `virtual machine` (the resource).
+- **Words with a capital inside keep their spelling** everywhere, never lowercased or split into words: `DaemonSet`,
+  `StatefulSet`, `ReplicaSet`, `CronJob`, `ConfigMap`, `HorizontalPodAutoscaler`, `PodAntiAffinity`, `DynamoDB`,
+  `vSphere`. So: `Kubernetes DaemonSet`, `Rollout restart DaemonSet`.
 - **Headings inside Markdown texts** (advice texts, widget Markdown) are sentence case too: `## How to fix it`.
 
 ## Punctuation

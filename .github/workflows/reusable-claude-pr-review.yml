@@ -134,9 +134,11 @@ jobs:
             - Performance considerations
             - Race conditions or concurrency issues
             - Obvious typos that affect correctness
+            - Texts users read: review against the "Texts users read" section below. Tag such comments `[wording]`.
 
             Do NOT comment on:
-            - Style, formatting, or naming preferences
+            - Style, formatting, or naming preferences of code (identifiers, IDs, parameter and attribute names). Texts
+              users read are covered by the "Texts users read" section.
             - Missing tests or documentation
             - Refactoring suggestions
             - Things that were already present before this PR (except security issues the "Security" section says to
@@ -151,6 +153,22 @@ jobs:
             Use `gh pr comment` for top-level feedback.
             Use `mcp__github_inline_comment__create_inline_comment` to highlight specific code issues.
             Only post GitHub comments - don't submit review text as messages.
+
+            ## Texts users read
+
+            What an extension reports is shown to users in the Steadybit platform, the Reliability Hub, the CLI and to
+            AI assistants: labels, descriptions, categories, hints, widget titles, error titles and details, the labels
+            of target selection templates, and headings in advice and widget Markdown. The rules for them are in the
+            wording guide of extension-kit. If the pull request adds or changes such a text, read the guide first:
+            `gh api repos/steadybit/extension-kit/contents/docs/wording.md -H "Accept: application/vnd.github.raw"`.
+            If the fetch fails, don't comment on wording from memory: skip it and say so in the summary.
+
+            - Comment only on texts the pull request adds or changes, never on texts it leaves as they are, even if
+              they break the guide. A new text follows the guide even when the texts around it don't yet.
+            - Suggest the corrected text in the comment. These are nits: keep them short and don't repeat them in
+              the summary beyond a count.
+            - If the pull request changes the label of an action, target type, extension or advice, say in the summary
+              that the Reliability Hub entry in steadybit/reliability-hub-db needs the same change.
 
             ## Security
 
