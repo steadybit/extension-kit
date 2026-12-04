@@ -269,11 +269,13 @@ jobs:
   # Sonar scan and quality gate of a release: a release that fails the gate is not published.
   # Runs on every ref, with its steps skipped except on tags: everything that publishes needs it, and a
   # skipped job would make GitHub skip those jobs too, whatever their own result.
+  # Unlike sonar, it does not skip the scan when the login yields no token: a release that cannot be
+  # scanned is not published (tags are not pushed by Dependabot or forks).
   sonar-release:
-    name: "[release] SonarQube Cloud Quality Gate"
+    name: ${{ startsWith(github.ref, 'refs/tags/') && '[release] SonarQube Cloud Quality Gate' || '[release] SonarQube Cloud Quality Gate (not a release, nothing checked)' }}
     needs: [audit, e2e-tests]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
