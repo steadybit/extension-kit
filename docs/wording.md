@@ -49,8 +49,9 @@ in lowercase. This follows the
 ## Which texts this applies to
 
 These rules apply to every text that users read: labels, descriptions, categories, hints, widget titles, error
-messages, the labels of target selection templates (shown as "Prefill query with" links) and so on. Identifiers aren't text for users and keep their own rules: IDs, parameter and attribute names
-(`k8s.cluster-name`), enum values and option values.
+messages, the labels of target selection templates (shown as "Prefill query with" links) and so on. Identifiers
+aren't text for users and keep their own rules: IDs, parameter and attribute names (`k8s.cluster-name`), enum values
+and option values.
 
 ## Reliability Hub
 
