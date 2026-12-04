@@ -161,6 +161,7 @@ jobs:
             of target selection templates, and headings in advice and widget Markdown. The rules for them are in the
             wording guide of extension-kit. If the pull request adds or changes such a text, read the guide first:
             `gh api repos/steadybit/extension-kit/contents/docs/wording.md -H "Accept: application/vnd.github.raw"`.
+            If the fetch fails, don't comment on wording from memory: skip it and say so in the summary.
 
             - Comment only on texts the pull request adds or changes, never on texts it leaves as they are, even if
               they break the guide. A new text follows the guide even when the texts around it don't yet.
