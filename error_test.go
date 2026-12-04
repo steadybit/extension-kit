@@ -57,7 +57,7 @@ func TestAsExtensionError(t *testing.T) {
 		{
 			name: "plain error gets the default title and keeps its text as detail",
 			arg:  errors.New("connection refused"),
-			want: &ExtensionError{Title: "Failed to start action.", Detail: new("connection refused")},
+			want: &ExtensionError{Title: "Failed to start action", Detail: new("connection refused")},
 		},
 		{
 			name: "value, as returned by ToError",
@@ -82,12 +82,12 @@ func TestAsExtensionError(t *testing.T) {
 		{
 			name: "typed nil pointer gets the default title instead of panicking",
 			arg:  (*ExtensionError)(nil),
-			want: &ExtensionError{Title: "Failed to start action."},
+			want: &ExtensionError{Title: "Failed to start action"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := AsExtensionError(tt.arg, "Failed to start action."); !reflect.DeepEqual(got, tt.want) {
+			if got := AsExtensionError(tt.arg, "Failed to start action"); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("AsExtensionError() = %v, want %v", got, tt.want)
 			}
 		})

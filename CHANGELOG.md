@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.3
+
+- fix: the error titles extension-kit sets itself are sentence case, as `docs/wording.md` asks: `Internal server error` (an unexpected panic in a handler) and `Unknown error` (`WrapError` given a nil `ExtensionError` pointer).
+
 ## 1.13.2
 
 - feat: `AsExtensionError(err, defaultTitle)` returns the `ExtensionError` in an error's chain however it was returned (as a value like `ToError` returns, as a pointer, or wrapped with `%w`), or wraps a plain error under `defaultTitle` with its text as the detail. The SDKs use it so the title an extension chose reaches the user instead of a generic one.
