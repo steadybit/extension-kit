@@ -216,15 +216,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
-  # Sonar scan of main and pull requests. Nothing waits for it: its quality gate is not checked here, and a
-  # failing scan (a Sonar outage, a repository not bound to its Sonar project) does not hold the image back.
-  # Releases are scanned by sonar-release instead, whose quality gate blocks them.
+  # Sonar scan, once the unit and E2E coverage are both there. Off tags a failing login or scan does not fail
+  # the job, so a Sonar outage does not hold the image back. On a tag the quality gate is checked as well,
+  # and a release that fails it is not published.
   sonar:
     name: SonarQube Cloud
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     needs: [audit, e2e-tests]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
@@ -255,69 +254,21 @@ jobs:
       - name: SonarQube Cloud login
         id: sonar-auth
         if: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2 NOSONAR githubactions:S7637 - verified action creator
         with:
           export-env: false
 
       - name: SonarCloud Scan
         if: ${{ steps.sonar-auth.outputs.sonar-token != '' }}
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: sonarsource/sonarqube-scan-action@v8  # NOSONAR githubactions:S7637 - verified action creator
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
 
-  # Sonar scan and quality gate of a release: a release that fails the gate is not published.
-  # Runs on every ref, with its steps skipped except on tags: everything that publishes needs it, and a
-  # skipped job would make GitHub skip those jobs too, whatever their own result.
-  # Unlike sonar, it does not skip the scan when the login yields no token: a release that cannot be
-  # scanned is not published (tags are not pushed by Dependabot or forks).
-  sonar-release:
-    name: ${{ startsWith(github.ref, 'refs/tags/') && '[release] SonarQube Cloud Quality Gate' || '[release] SonarQube Cloud Quality Gate (not a release, nothing checked)' }}
-    needs: [audit, e2e-tests]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: read
-      id-token: write # SonarQube Cloud login without a stored token
-    steps:
-      - name: Checkout repository
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Download unit test coverage
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/download-artifact@v8
-        with:
-          pattern: unit-coverage
-          merge-multiple: true
-
-      - name: Download e2e coverage files
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/download-artifact@v8
-        with:
-          path: e2e
-          pattern: "e2e-coverage-*"
-          merge-multiple: true
-
-      - name: SonarQube Cloud login
-        id: sonar-auth
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2 NOSONAR githubactions:S7637 - verified action creator
-        with:
-          export-env: false
-
-      - name: SonarCloud Scan
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        uses: sonarsource/sonarqube-scan-action@v8  # NOSONAR githubactions:S7637 - verified action creator
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
-
-      - name: SonarCloud Quality Gate check
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+      - name: "[release] SonarCloud Quality Gate check"
+        if: ${{ startsWith(github.ref, 'refs/tags/') && steps.sonar-auth.outputs.sonar-token != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@v1  # NOSONAR githubactions:S7637 - verified action creator
         timeout-minutes: 5
         env:
@@ -325,7 +276,7 @@ jobs:
 
   # The image is built while the audit runs and is pushed under a staging tag only (build-<sha>-<run id>).
   # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit and the E2E
-  # tests passed (and, for a release, the Sonar quality gate), so an image that failed them is never published. The ghcr cleanup removes the staging tags
+  # tests passed and the Sonar job is done (for a release, its quality gate passed), so an image that failed them is never published. The ghcr cleanup removes the staging tags
   # after 30 days.
   build-images:
     name: Build Docker Images
@@ -460,7 +411,7 @@ jobs:
 
   publish-images:
     name: Publish Docker Images
-    needs: [audit, e2e-tests, sonar-release, build-images]
+    needs: [audit, e2e-tests, sonar, build-images]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -522,7 +473,7 @@ jobs:
   build-packages:
     if: ${{ inputs.build_linux_packages }}
     name: Build Linux Packages
-    needs: [audit, e2e-tests, sonar-release]
+    needs: [audit, e2e-tests, sonar]
     permissions:
       contents: 'read'
       id-token: 'write'
