@@ -2,7 +2,7 @@
 
 ## 1.13.3
 
-- fix: the error titles extension-kit sets itself are sentence case, as `docs/wording.md` asks: `Internal server error` (an unexpected panic in a handler) and `Unknown error` (`ToError` without a title or error).
+- fix: the error titles extension-kit sets itself are sentence case, as `docs/wording.md` asks: `Internal server error` (an unexpected panic in a handler) and `Unknown error` (`WrapError` given a nil `ExtensionError` pointer).
 
 ## 1.13.2
 
