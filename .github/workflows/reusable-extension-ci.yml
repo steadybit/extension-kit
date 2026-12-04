@@ -87,7 +87,8 @@ on:
         description: |
           JSON list of runtimes to run the E2E tests with, e.g. '["docker", "containerd", "cri-o"]'.
           When set, `make e2e-test` runs once per runtime (E2E_RUNTIMES=<runtime>), in parallel with the
-          image build, and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
+          image build and the audit. The Sonar scan waits for them to merge their coverage (e2e/e2e-coverage-*.out),
+          and so does everything that publishes.
     secrets:
       MAVEN_GPG_PRIVATE_KEY:
         required: false
@@ -110,7 +111,7 @@ on:
 
 jobs:
   # Runs even without e2e_runtimes, as one job that does nothing: a skipped job would make GitHub skip
-  # every job downstream of the audit too, whatever their own result.
+  # every job downstream of it too (the Sonar scan, the publishing), whatever their own result.
   e2e-tests:
     name: E2E Tests (${{ matrix.e2e-runtime }})
     runs-on: ubuntu-latest
@@ -161,15 +162,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Lint and unit tests. Runs in parallel with the E2E tests and the image build; the Sonar scan, which
+  # needs the coverage of both, runs in its own job afterwards.
   audit:
     name: Audit
-    needs: [e2e-tests]
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 60
     permissions:
       contents: read
-      pull-requests: read
-      id-token: write # SonarQube Cloud login without a stored token
     env:
       snyk_available: ${{ secrets.SNYK_TOKEN  != '' && 'true' || 'false' }}
     steps:
@@ -208,6 +208,39 @@ jobs:
           SNYK_ORG_ID: ${{ vars.SNYK_ORG_ID }}
         run: snyk test --org="$SNYK_ORG_ID" --severity-threshold=high --project-name="$GITHUB_REPOSITORY" --target-reference="$GITHUB_REF_NAME"
 
+      - name: Upload unit test coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage
+          path: coverage.out
+          if-no-files-found: warn
+          retention-days: 3
+
+  # Sonar scan of main and pull requests. Nothing waits for it: its quality gate is not checked here, and a
+  # failing scan (a Sonar outage, a repository not bound to its Sonar project) does not hold the image back.
+  # Releases are scanned by sonar-release instead, whose quality gate blocks them.
+  sonar:
+    name: SonarQube Cloud
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    needs: [audit, e2e-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write # SonarQube Cloud login without a stored token
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download unit test coverage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-coverage
+          merge-multiple: true
+
       - name: Download e2e coverage files
         uses: actions/download-artifact@v8
         with:
@@ -233,16 +266,64 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
 
-      - name: "[release] SonarCloud Quality Gate check"
-        if: ${{ startsWith(github.ref, 'refs/tags/') && steps.sonar-auth.outputs.sonar-token != '' }}
+  # Sonar scan and quality gate of a release: a release that fails the gate is not published.
+  # Runs on every ref, with its steps skipped except on tags: everything that publishes needs it, and a
+  # skipped job would make GitHub skip those jobs too, whatever their own result.
+  sonar-release:
+    name: "[release] SonarQube Cloud Quality Gate"
+    needs: [audit, e2e-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write # SonarQube Cloud login without a stored token
+    steps:
+      - name: Checkout repository
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download unit test coverage
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-coverage
+          merge-multiple: true
+
+      - name: Download e2e coverage files
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/download-artifact@v8
+        with:
+          path: e2e
+          pattern: "e2e-coverage-*"
+          merge-multiple: true
+
+      - name: SonarQube Cloud login
+        id: sonar-auth
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2 NOSONAR githubactions:S7637 - verified action creator
+        with:
+          export-env: false
+
+      - name: SonarCloud Scan
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: sonarsource/sonarqube-scan-action@v8  # NOSONAR githubactions:S7637 - verified action creator
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
+
+      - name: SonarCloud Quality Gate check
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: sonarsource/sonarqube-quality-gate-action@v1  # NOSONAR githubactions:S7637 - verified action creator
         timeout-minutes: 5
         env:
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
 
   # The image is built while the audit runs and is pushed under a staging tag only (build-<sha>-<run id>).
-  # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit passed,
-  # so an image that failed the audit is never published. The ghcr cleanup removes the staging tags
+  # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit and the E2E
+  # tests passed (and, for a release, the Sonar quality gate), so an image that failed them is never published. The ghcr cleanup removes the staging tags
   # after 30 days.
   build-images:
     name: Build Docker Images
@@ -377,7 +458,7 @@ jobs:
 
   publish-images:
     name: Publish Docker Images
-    needs: [audit, build-images]
+    needs: [audit, e2e-tests, sonar-release, build-images]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -434,10 +515,12 @@ jobs:
     secrets:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
+  # Uploads the packages (and creates the GitHub release of a tag), so it waits for every check, like
+  # publish-images.
   build-packages:
     if: ${{ inputs.build_linux_packages }}
     name: Build Linux Packages
-    needs: [audit]
+    needs: [audit, e2e-tests, sonar-release]
     permissions:
       contents: 'read'
       id-token: 'write'
@@ -579,7 +662,7 @@ jobs:
   release-helm-chart:
     name: "Release Helm Chart"
     runs-on: ubuntu-latest
-    needs: [test-helm-charts]
+    needs: [test-helm-charts, e2e-tests]
     if: github.ref == 'refs/heads/main'
 
     permissions:
