@@ -255,8 +255,13 @@ jobs:
   # reviewed as fixing it. If the bot words its reply differently, the thread stays open for a maintainer.
   resolve-addressed-threads:
     needs: claude-review
-    # A pull request from a fork gets a read-only token, so resolving would fail there.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # Also after a failed or cancelled review (a new push cancels the running one): replies it already posted
+    # carry this run's sha, and the next run skips threads that already have a reply, so only this run can
+    # resolve them. Not when the review was skipped (draft, dependabot). A pull request from a fork gets a
+    # read-only token, so resolving would fail there.
+    if: >-
+      always() && needs.claude-review.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -264,6 +269,8 @@ jobs:
 
     steps:
       - name: Resolve threads the review marked as addressed
+        # bash -eo pipefail: a failed query must fail the step, not read as "nothing to resolve".
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
