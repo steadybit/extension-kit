@@ -114,7 +114,8 @@ jobs:
                (`github-actions[bot]`, or `claude[bot]` for older threads), inspect the referenced file/line at HEAD and
                determine whether the issue has been fixed.
 
-            3. If the issue is fixed, post a short reply on the thread linking to the fixing commit:
+            3. If the issue is fixed, post a short reply on the thread linking to the fixing commit, with exactly
+               this text and nothing else:
                `Addressed in ${{ github.event.pull_request.head.sha }} — https://github.com/${{ github.repository }}/commit/${{ github.event.pull_request.head.sha }}`
                (use `gh api` to POST a reply via
                `repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies`). Skip threads whose last comment
@@ -122,7 +123,9 @@ jobs:
 
             4. If the issue is NOT fixed, leave the thread alone.
 
-            Do not try to resolve threads: the workflow token is not allowed to, so a maintainer resolves them.
+            Do not try to resolve threads yourself: your token is not allowed to. After you finish, a later job of
+            this workflow resolves every thread whose last comment is the reply from step 3, matched by its text, so
+            keep that text unchanged and post it only on threads that are really fixed.
 
             ## Step 2: Review new changes
 
@@ -243,3 +246,67 @@ jobs:
             --model opus --effort high
             --disallowedTools "Bash(git * --output*)"
             --allowedTools "Agent,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh api graphql:*),Bash(gh api repos/*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(git rev-parse:*),Bash(git merge-base:*)"
+
+  # Resolves the review's threads that the review job marked as fixed. The review job can't: resolving a thread
+  # needs write access to the repository, which a job reading text anyone can post on a public pull request must
+  # not hold. This job runs no model and checks nothing out: it resolves a thread only when the thread was opened
+  # by the review bot and its last comment is the bot's "Addressed in <sha>" reply for the head commit of this
+  # run. A thread a maintainer reopens keeps its old reply, so it isn't resolved again until a new push is
+  # reviewed as fixing it. If the bot words its reply differently, the thread stays open for a maintainer.
+  resolve-addressed-threads:
+    needs: claude-review
+    # Also after a failed or cancelled review (a new push cancels the running one): replies it already posted
+    # carry this run's sha, and the next run skips threads that already have a reply, so only this run can
+    # resolve them. Not when the review was skipped (draft, dependabot). A pull request from a fork gets a
+    # read-only token, so resolving would fail there.
+    if: >-
+      always() && needs.claude-review.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Resolve threads the review marked as addressed
+        # bash -eo pipefail: a failed query must fail the step, not read as "nothing to resolve".
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The $ in the single-quoted GraphQL and jq are their own variables, not the shell's.
+          # shellcheck disable=SC2016
+          gh api graphql --paginate -F owner="${REPO%/*}" -F repo="${REPO#*/}" -F number="$PR" -f query='
+            query($owner:String!,$repo:String!,$number:Int!,$endCursor:String) {
+              repository(owner:$owner,name:$repo) {
+                pullRequest(number:$number) {
+                  reviewThreads(first:100,after:$endCursor) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      id isResolved
+                      opening: comments(first:1) { nodes { author { login } } }
+                      latest: comments(last:1) { nodes { author { login } body } }
+                    }
+                  }
+                }
+              }
+            }' |
+          jq -r --arg head "$HEAD_SHA" '
+            .data.repository.pullRequest.reviewThreads.nodes[]
+            | select(.isResolved | not)
+            | select(.opening.nodes[0].author.login as $a | $a == "github-actions" or $a == "claude")
+            | select(.latest.nodes[0].author.login == "github-actions")
+            | (.latest.nodes[0].body | capture("^\\s*Addressed in `?(?<sha>[0-9a-f]{7,40})")) as $m
+            | select($head | startswith($m.sha))
+            | .id' > threads.txt
+
+          echo "Threads to resolve: $(wc -l < threads.txt)"
+          # shellcheck disable=SC2016
+          while read -r id; do
+            gh api graphql -f id="$id" -f query='
+              mutation($id:ID!) { resolveReviewThread(input:{threadId:$id}) { thread { id isResolved } } }' \
+              --jq '.data.resolveReviewThread.thread | "\(.id) resolved: \(.isResolved)"'
+          done < threads.txt
