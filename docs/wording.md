@@ -34,6 +34,12 @@ in lowercase. This follows the
   `StatefulSet`, `ReplicaSet`, `CronJob`, `ConfigMap`, `HorizontalPodAutoscaler`, `PodAntiAffinity`, `DynamoDB`,
   `vSphere`. So: `Kubernetes DaemonSet`, `Rollout restart DaemonSet`.
 - **Headings inside Markdown texts** (advice texts, widget Markdown) are sentence case too: `## How to fix it`.
+- **Running text follows the same rules** as labels: descriptions, advice texts, Hub summaries and captions. Words
+  that often slip are generic ones: `chaos engineering`, `network interface`, `extension`, `agent`, `experiment`,
+  `experiment editor`.
+- **Name another action, target type or parameter by its label**, spelled exactly as the label: `Use the Check
+  partitions action instead.`, `Set Include hostnames to narrow the attack.` When a label changes, search for it in
+  descriptions and summaries, and change those texts too.
 
 ## Punctuation
 
