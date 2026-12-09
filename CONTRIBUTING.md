@@ -25,7 +25,7 @@ To make a new release, do the following:
  3. Set the tag `git tag -a vX.X.X -m vX.X.X`
  4. Push the tag.
 
-## Generating New Test Certificates
+## Generating new test certificates
 
 ```
 openssl req -newkey rsa:2048 \
