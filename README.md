@@ -20,7 +20,7 @@ Add the following to your `go.mod` file:
 go get github.com/steadybit/extension-kit
 ```
 
-## Environment Variables
+## Environment variables
 
 Extension using this extension kit can be configured through environment variables. All official extension
 Helm charts set some of them from dedicated values; the rest can be set through the chart's `extraEnv`.
@@ -79,7 +79,7 @@ httpClient := &http.Client{Transport: exttls.Transport()}
 tlsConfig := exttls.ClientConfig()
 ```
 
-## OpenTelemetry Tracing
+## OpenTelemetry tracing
 
 Extensions can export OpenTelemetry traces so that an operator debugging a slow or
 timing-out action can see what happened *inside* the extension, not just the agent's
