@@ -27,7 +27,7 @@ on:
       go_version:
         type: string
         required: false
-        default: '1.26'
+        default: '1.27'
       goreleaser_version:
         type: string
         required: false

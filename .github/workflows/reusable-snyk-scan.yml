@@ -27,7 +27,7 @@ on:
       go_version:
         type: string
         required: false
-        default: '1.26'
+        default: '1.27'
         description: Go version the extension is built with (go_version of reusable-extension-ci.yml)
     secrets:
       SNYK_TOKEN:
