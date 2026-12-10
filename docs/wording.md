@@ -56,6 +56,14 @@ in lowercase. This follows the
   on the text of a Go error, as `extension_kit.ToError` does, stays as it is.
 - **Go error strings keep Go's convention**: lowercase, no full stop (`failed to list processes`), because they are
   joined into longer messages such as `title: detail`.
+- **Quotation marks are straight double quotes**, as in the
+  [Google developer documentation style guide](https://developers.google.com/style/quotation-marks): `Status is "ok".`,
+  `The container uses the host network, and "Fail on host network" is turned on.` Single quotes only for a quote inside
+  a quote, or when the quoted syntax needs them (a shell command, a query). Punctuation that isn't part of the quoted
+  value goes outside the quotes: `Expected "200-399", got "500".` In Go, escape the quotes (`"Status is \"%s\""`) or
+  use a raw string; `%q` also escapes the value itself, so don't use it for texts users read.
+- **No backticks in labels, titles, option labels or error messages**: these are shown as plain text, so backticks
+  appear as they are. Descriptions and hints are rendered as Markdown, where backticks format code.
 
 ## Which texts this applies to
 
