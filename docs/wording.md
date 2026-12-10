@@ -37,9 +37,10 @@ in lowercase. This follows the
 - **Running text follows the same capitalization rules** as labels: descriptions, advice texts, Hub summaries and
   captions. Words that often slip are generic ones: `chaos engineering`, `network interface`, `extension`, `agent`,
   `experiment`, `experiment editor`.
-- **Name another action, target type or parameter by its label**, spelled exactly as the label: `Use the Check
-  partitions action instead.`, `Set Include hostnames to narrow the attack.` When a label changes, search for it in
-  descriptions and summaries, and change those texts too.
+- **Name another action, target type or parameter by its label**, spelled exactly as the label and in double quotes:
+  `Use the "Check partitions" action instead.`, `Set "Include hostnames" to narrow the attack.` A link to the entry
+  needs no quotes: its link text is the label. When a label changes, search for it in descriptions and summaries, and
+  change those texts too.
 
 ## Punctuation
 
