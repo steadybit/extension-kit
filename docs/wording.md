@@ -62,7 +62,8 @@ in lowercase. This follows the
   `The container uses the host network, and "Fail on host network" is turned on.` Single quotes only for a quote inside
   a quote, or when the quoted syntax needs them (a shell command, a query). Punctuation that isn't part of the quoted
   value goes outside the quotes: `Expected "200-399", got "500".` In Go, escape the quotes (`"Status is \"%s\""`) or
-  use a raw string; `%q` also escapes the value itself, so don't use it for texts users read.
+  use a raw string. In texts users read, prefer `\"%s\"` over `%q` when the value can contain backslashes, quotes or
+  line breaks (such as Windows paths), because `%q` escapes them.
 - **No backticks in labels, titles, option labels or error messages**: these are shown as plain text, so backticks
   appear as they are. Descriptions and hints are rendered as Markdown, where backticks format code.
 
