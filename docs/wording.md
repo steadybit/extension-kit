@@ -48,6 +48,8 @@ in lowercase. This follows the
   fine: `Latency to add before forwarding to the dependency.`, `How long should the fault be injected?`
 - **Descriptions of target selection templates** (shown with the "Prefill query with" links) are short phrases without
   a full stop: `Find pods by cluster, namespace and deployment`.
+- **Labels of target selection templates** name what the query is filled with, because they follow "Prefill query
+  with:": `Cluster name`, not `By cluster name` or `Default`.
 - **Error titles are titles**: short, no full stop: `Failed to start action`, `Process is required`. Put the
   explanation into the error's detail.
 - **Error details written for users end with a full stop**: `Set either a PID or a process name.` A detail that passes
