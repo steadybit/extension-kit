@@ -184,17 +184,17 @@ func ToUInt(val any) uint {
 func MustHaveValue[T any, K comparable](m map[K]T, key K) T {
 	val, ok := m[key]
 	if !ok {
-		panic(fmt.Sprintf("missing value for '%v'", key))
+		panic(fmt.Sprintf("missing value for \"%v\"", key))
 	}
 
 	kind := reflect.TypeOf(val).Kind()
 	if kind == reflect.Array || kind == reflect.Chan || kind == reflect.Map || kind == reflect.Slice || kind == reflect.String {
 		if reflect.ValueOf(val).Len() == 0 {
-			panic(fmt.Sprintf("value for '%v' is empty ", key))
+			panic(fmt.Sprintf("value for \"%v\" is empty ", key))
 		}
 	} else if kind == reflect.Pointer {
 		if reflect.ValueOf(val).IsNil() {
-			panic(fmt.Sprintf("value for '%v' is nil ", key))
+			panic(fmt.Sprintf("value for \"%v\" is nil ", key))
 		}
 	}
 	return val

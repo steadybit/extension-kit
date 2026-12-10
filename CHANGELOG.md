@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- fix: texts quote values and labels with double quotes instead of single quotes
+
 ## 1.13.3
 
 - fix: the error titles extension-kit sets itself are sentence case, as `docs/wording.md` asks: `Internal server error` (an unexpected panic in a handler) and `Unknown error` (`WrapError` given a nil `ExtensionError` pointer).
