@@ -65,6 +65,13 @@ in lowercase. This follows the
 - **No backticks in labels, titles, option labels or error messages**: these are shown as plain text, so backticks
   appear as they are. Descriptions and hints are rendered as Markdown, where backticks format code.
 
+## Tone
+
+- **No "please" in hints, instructions and error details, and never "Please note"**: state the fact or the next step
+  directly: `Reduce the number of requests or increase the duration.`, `Load tests run in the k6 extension …`. Keep
+  "please" only when asking users for something that inconveniences them, such as contacting support (see "please" in
+  the [Google word list](https://developers.google.com/style/word-list#please)).
+
 ## Which texts this applies to
 
 These rules apply to every text that users read: labels, descriptions, categories, hints, widget titles, error
