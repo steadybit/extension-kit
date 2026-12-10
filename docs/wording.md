@@ -6,6 +6,7 @@ text consistent across all extensions, whichever kit it comes from.
 
 - [Capitalization](#capitalization)
 - [Punctuation](#punctuation)
+- [Tone](#tone)
 - [Which texts this applies to](#which-texts-this-applies-to)
 - [Reliability Hub](#reliability-hub)
 
@@ -37,9 +38,10 @@ in lowercase. This follows the
 - **Running text follows the same capitalization rules** as labels: descriptions, advice texts, Hub summaries and
   captions. Words that often slip are generic ones: `chaos engineering`, `network interface`, `extension`, `agent`,
   `experiment`, `experiment editor`.
-- **Name another action, target type or parameter by its label**, spelled exactly as the label: `Use the Check
-  partitions action instead.`, `Set Include hostnames to narrow the attack.` When a label changes, search for it in
-  descriptions and summaries, and change those texts too.
+- **Name another action, target type or parameter by its label**, spelled exactly as the label and in double quotes:
+  `Use the "Check partitions" action instead.`, `Set "Include hostnames" to narrow the attack.` A link to the entry
+  needs no quotes: its link text is the label. When a label changes, search for it in descriptions and summaries, and
+  change those texts too.
 
 ## Punctuation
 
@@ -48,12 +50,30 @@ in lowercase. This follows the
   fine: `Latency to add before forwarding to the dependency.`, `How long should the fault be injected?`
 - **Descriptions of target selection templates** (shown with the "Prefill query with" links) are short phrases without
   a full stop: `Find pods by cluster, namespace and deployment`.
+- **Labels of target selection templates** name what the query is filled with, because they follow "Prefill query
+  with:": `Cluster name`, not `By cluster name` or `Default`.
 - **Error titles are titles**: short, no full stop: `Failed to start action`, `Process is required`. Put the
   explanation into the error's detail.
 - **Error details written for users end with a full stop**: `Set either a PID or a process name.` A detail that passes
   on the text of a Go error, as `extension_kit.ToError` does, stays as it is.
 - **Go error strings keep Go's convention**: lowercase, no full stop (`failed to list processes`), because they are
   joined into longer messages such as `title: detail`.
+- **Quotation marks are straight double quotes**, as in the
+  [Google developer documentation style guide](https://developers.google.com/style/quotation-marks): `Status is "ok".`,
+  `The container uses the host network, and "Fail on host network" is turned on.` Single quotes only for a quote inside
+  a quote, or when the quoted syntax needs them (a shell command, a query). Punctuation that isn't part of the quoted
+  value goes outside the quotes: `Expected "200-399", got "500".` In Go, escape the quotes (`"Status is \"%s\""`) or
+  use a raw string. In texts users read, prefer `\"%s\"` over `%q` when the value can contain backslashes, quotes or
+  line breaks (such as Windows paths), because `%q` escapes them.
+- **No backticks in labels, titles, option labels or error messages**: these are shown as plain text, so backticks
+  appear as they are. Descriptions and hints are rendered as Markdown, where backticks format code.
+
+## Tone
+
+- **No "please" in hints, instructions and error details, and never "Please note"**: state the fact or the next step
+  directly: `Reduce the number of requests or increase the duration.`, `Load tests run in the k6 extension …`. Keep
+  "please" only when asking users for something that inconveniences them, such as contacting support (see "please" in
+  the [Google word list](https://developers.google.com/style/word-list#please)).
 
 ## Which texts this applies to
 

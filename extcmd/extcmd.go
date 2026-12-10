@@ -43,7 +43,7 @@ func NewCmdState(cmd *exec.Cmd) *CmdState {
 func GetCmdState(id string) (*CmdState, error) {
 	state, ok := states.Load(id)
 	if !ok {
-		return nil, fmt.Errorf("failed to find a command state with ID '%s'", id)
+		return nil, fmt.Errorf("failed to find a command state with ID \"%s\"", id)
 	}
 	return state.(*CmdState), nil
 }
