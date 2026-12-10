@@ -6,6 +6,7 @@ text consistent across all extensions, whichever kit it comes from.
 
 - [Capitalization](#capitalization)
 - [Punctuation](#punctuation)
+- [Tone](#tone)
 - [Which texts this applies to](#which-texts-this-applies-to)
 - [Reliability Hub](#reliability-hub)
 
