@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.4
 
 - fix: texts quote values and labels with double quotes instead of single quotes
 
