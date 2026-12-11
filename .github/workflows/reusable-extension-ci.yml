@@ -88,6 +88,20 @@ on:
           JSON list of runtimes to run the E2E tests with, e.g. '["docker", "containerd", "cri-o"]'.
           When set, `make e2e-test` runs once per runtime (E2E_RUNTIMES=<runtime>), in parallel with the
           image build, and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
+      ci_skip_paths:
+        type: string
+        required: false
+        default: |
+          *.md
+          docs/**
+          LICENSE
+          .trivyignore.yml
+        description: |
+          Paths that need no build, one glob per line (picomatch, as in dorny/paths-filter: `*` stays in one
+          directory, `**` crosses them). A push to a branch or a pull request that changes only these paths skips
+          the whole build. One that changes only these paths and `charts/*/Chart.yaml` (the chart version bump
+          after a release) runs only the helm chart test and release. Tags and manual runs always build
+          everything. Don't add `**/*.md`: some extensions embed their advice texts as .md files.
     secrets:
       MAVEN_GPG_PRIVATE_KEY:
         required: false
@@ -109,10 +123,85 @@ on:
         description: Identity provider to use to be able to push to gcp artifact registry
 
 jobs:
+  # Decides how much of the build a change needs:
+  #   full  - everything (tags, manual runs, and any change outside ci_skip_paths and the chart version)
+  #   chart - only the helm chart test and release (just charts/*/Chart.yaml, e.g. the version bump after a release)
+  #   skip  - nothing (only ci_skip_paths, e.g. the changelog commit of a release)
+  # Jobs skipped this way report as passed, so required checks are still satisfied.
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      # Detection failures must not skip the build: these steps continue on error and the mode falls back to full.
+      - name: Checkout repository
+        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+        continue-on-error: true
+        uses: actions/checkout@v7
+
+      - name: Build path filters
+        id: filters
+        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+        continue-on-error: true
+        env:
+          SKIP_PATHS: ${{ inputs.ci_skip_paths }}
+        run: |
+          # "app" is true for a file outside every skip path and the chart version (predicate-quantifier: every).
+          q="'"
+          {
+            echo 'filters<<FILTERS_EOF'
+            echo 'app:'
+            while IFS= read -r line; do
+              pattern="$(printf '%s' "$line" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
+              [ -z "$pattern" ] && continue
+              echo "  - '!${pattern//$q/$q$q}'"
+            done <<< "$SKIP_PATHS"
+            echo "  - '!charts/*/Chart.yaml'"
+            echo 'chart:'
+            echo "  - 'charts/*/Chart.yaml'"
+            echo 'FILTERS_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Detect changed paths
+        id: paths
+        if: ${{ steps.filters.outcome == 'success' }}
+        continue-on-error: true
+        uses: dorny/paths-filter@7b450fff21473bca461d4b92ce414b9d0420d706 # v4.0.2 NOSONAR githubactions:S7637 - pinned to a commit
+        with:
+          predicate-quantifier: 'every'
+          filters: ${{ steps.filters.outputs.filters }}
+
+      - name: Decide build mode
+        id: mode
+        env:
+          FILTERED: ${{ steps.paths.outcome == 'success' }}
+          APP: ${{ steps.paths.outputs.app }}
+          CHART: ${{ steps.paths.outputs.chart }}
+        run: |
+          if [ "$FILTERED" != "true" ]; then
+            mode=full; reason="${GITHUB_EVENT_NAME} of ${GITHUB_REF} builds everything (tag, manual run or failed detection)"
+          elif [ "$APP" = "true" ]; then
+            mode=full; reason="files outside ci_skip_paths changed"
+          elif [ "$CHART" = "true" ]; then
+            mode=chart; reason="only the chart version and ci_skip_paths changed: testing and releasing the helm chart only"
+          else
+            mode=skip; reason="only ci_skip_paths changed: nothing to build"
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Build mode: $mode ($reason)"
+          echo "Build mode: **$mode** ($reason)" >> "$GITHUB_STEP_SUMMARY"
+
   # Runs even without e2e_runtimes, as one job that does nothing: a skipped job would make GitHub skip
   # every job downstream of the audit too, whatever their own result.
   e2e-tests:
     name: E2E Tests (${{ matrix.e2e-runtime }})
+    needs: [changes]
+    if: ${{ needs.changes.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -163,7 +252,8 @@ jobs:
 
   audit:
     name: Audit
-    needs: [e2e-tests]
+    needs: [changes, e2e-tests]
+    if: ${{ needs.changes.outputs.mode == 'full' }}
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 60
     permissions:
@@ -246,6 +336,8 @@ jobs:
   # after 30 days.
   build-images:
     name: Build Docker Images
+    needs: [changes]
+    if: ${{ needs.changes.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -512,7 +604,9 @@ jobs:
   test-helm-charts:
     name: "Test Helm Charts"
     runs-on: ubuntu-latest
-    needs: [audit]
+    needs: [changes, audit]
+    # In chart mode the audit is skipped, which would skip this job too without a status check of its own.
+    if: ${{ !cancelled() && !failure() && (needs.changes.outputs.mode == 'chart' || (needs.changes.outputs.mode == 'full' && needs.audit.result == 'success')) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
