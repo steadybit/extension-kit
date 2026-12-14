@@ -8,8 +8,8 @@
 #
 # The CHANGELOG section of the release is the hand-written section above the
 # first version heading (e.g. "## Unreleased"), followed by the dependency
-# updates since the latest tag, taken from go.mod (requirements, replacements,
-# go and toolchain), the Dockerfiles (base images) and the <NAME>_VERSION pins
+# updates since the latest tag, taken from go.mod (requirements at their
+# replaced version, go and toolchain), the Dockerfiles (base images) and the <NAME>_VERSION pins
 # in the Dockerfiles, .goreleaser.yaml and versions.txt.
 #
 # The pushed tag triggers each repo's existing ci.yml (push.tags: 'v*'),
@@ -245,21 +245,27 @@ jobs:
           echo "version=$next" >> "$GITHUB_OUTPUT"
           echo "Next version: $next (bump=$RELEASE_TYPE)"
 
-          # Requirements (direct and indirect), replacements and the go/toolchain directives of a go.mod, as "name<TAB>version".
+          # Requirements (direct and indirect) and the go/toolchain directives of a go.mod, as "name<TAB>version". A replaced
+          # module is reported with the version it's replaced by, as that's what ships.
           gomod_deps() {
             awk '
+              { sub(/[[:space:]]*\/\/.*/, "") }
               /^go [0-9]/                     { print "Go\t" $2; next }
               /^toolchain /                   { print "Go toolchain\t" $2; next }
               /^(require|replace) \(/         { block = $1; next }
               block != "" && /^\)/            { block = ""; next }
               /^(require|replace) [^(]/       { kind = $1; $0 = substr($0, 9) }
               block != "" && kind == ""       { kind = block }
-              kind == "require" && NF >= 2 && $1 !~ /^\/\// { print $1 "\t" $2 }
+              kind == "require" && NF >= 2    { req[$1] = $2 }
               kind == "replace" && $0 ~ /=>/  {
                 split($0, side, "=>"); split(side[1], from, " "); n = split(side[2], to, " ")
-                print from[1] " (replaced)\t" (to[1] == from[1] ? to[n] : to[1] (n > 1 ? " " to[n] : ""))
+                repl[from[1]] = (to[1] == from[1] ? to[n] : to[1] (n > 1 ? " " to[n] : ""))
               }
               { kind = "" }
+              END {
+                for (m in req) print m "\t" ((m in repl) ? repl[m] : req[m])
+                for (m in repl) if (!(m in req)) print m "\t" repl[m]
+              }
             '
           }
 
@@ -350,7 +356,7 @@ jobs:
               handwritten=$(trimmed $((first_heading_line + 1)) $(( ${first_version_line:-0} > 0 ? first_version_line - 1 : 0 )))
             fi
             # Entries written above the first heading, without a "## Unreleased" one, are hand-written entries too.
-            if grep -qE '^(- |\* |### )' <<< "$intro"; then
+            if [ "$first_heading_line" = "$first_version_line" ] && grep -qE '^(- |\* |### )' <<< "$intro"; then
               handwritten="${intro}${handwritten:+$'\n\n'${handwritten}}"
               intro=""
             fi
