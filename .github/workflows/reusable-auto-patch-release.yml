@@ -6,6 +6,11 @@
 # a [skip ci] marker are non-events. Otherwise it skips and reports the
 # reason to Slack.
 #
+# The CHANGELOG section of the release is the hand-written section above the
+# first version heading (e.g. "## Unreleased"), followed by the dependency
+# updates since the latest tag, taken from go.mod (direct requirements, go and
+# toolchain) and the Dockerfiles (base images, ARG <NAME>_VERSION pins).
+#
 # The pushed tag triggers each repo's existing ci.yml (push.tags: 'v*'),
 # which runs the existing reusable CI -> GoReleaser -> full release.
 ##
@@ -36,9 +41,9 @@ on:
         default: '^chore(\(deps\))?: update helm chart version$|^docs(\(.+\))?:|^test(\(.+\))?:|^build: |^chore: update (\.)?trivy|^chore\(trivy\):'
         description: |
           POSIX-extended regex of commit subjects to ignore. Matched commits
-          are treated as non-events — they neither trigger a release nor
-          appear in CHANGELOG.md. If every commit in the range matches, the
-          workflow silently exits with no-commits. Default skips the
+          are treated as non-events and don't trigger a release. If every
+          commit in the range matches, the workflow silently exits with
+          no-commits. Default skips the
           auto-emitted helm chart bumps (legacy and current message), docs
           and test commits (scoped ones such as test(e2e): included), and
           trivy-ignore-list updates. Commits whose message contains
@@ -123,7 +128,6 @@ jobs:
           unsafe_count=0
           unsafe_sha=""
           all_rows=""
-          release_subjects=""
           while IFS=$'\x1f' read -r sha author_email author_name subject; do
             [ -z "$sha" ] && continue
 
@@ -170,18 +174,7 @@ jobs:
             fi
 
             all_rows+="| \`${sha:0:7}\` | ${author_name//|/\\|} | ${subject//|/\\|} | ${assessment} |"$'\n'
-            [ "$assessment" != "ignored" ] && release_subjects+="${subject}"$'\n'
           done <<< "$commit_log"
-
-          # Compose the CHANGELOG bullets from non-ignored subjects (used iff we end up releasing). The fallback bullet
-          # covers forced releases without releasable commits, e.g. to rebuild with a newer Go toolchain.
-          bullets=$(printf '%s' "$release_subjects" | sed '/^$/d' | sort -u | sed 's/^/- /')
-          [ -z "$bullets" ] && bullets="- Maintenance release"
-          {
-            echo 'changelog<<CHANGELOG_EOF'
-            echo "$bullets"
-            echo 'CHANGELOG_EOF'
-          } >> "$GITHUB_OUTPUT"
 
           echo "commit_count=$count" >> "$GITHUB_OUTPUT"
           safe_count=$((count - unsafe_count))
@@ -228,13 +221,12 @@ jobs:
             echo "**Totals:** ${safe_count} safe · ${unsafe_count} blocking · ${ignored} ignored"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Compute next version and merge CHANGELOG bullets
+      - name: Compute next version and CHANGELOG section
         if: steps.evaluate.outputs.outcome == 'safe'
         id: next
         env:
           LATEST_TAG: ${{ steps.latest.outputs.tag }}
           RELEASE_TYPE: ${{ inputs.release_type }}
-          EVALUATE_BULLETS: ${{ steps.evaluate.outputs.changelog }}
         run: |
           set -euo pipefail
 
@@ -249,27 +241,101 @@ jobs:
           echo "version=$next" >> "$GITHUB_OUTPUT"
           echo "Next version: $next (bump=$RELEASE_TYPE)"
 
-          # If CHANGELOG.md has any pre-release section between the "# Changelog"
-          # header and the first "## v..." section (e.g. "## Unreleased", "## (next)"),
-          # collect its bullets and merge them into the new release. The pre-release
-          # section itself is dropped by the Update step's tail -n +<first_version_line>.
-          bullets="$EVALUATE_BULLETS"
+          # Direct requirements and the go/toolchain directives of a go.mod, as "name<TAB>version".
+          gomod_deps() {
+            awk '
+              /^go [0-9]/                  { print "Go\t" $2; next }
+              /^toolchain /                { print "Go toolchain\t" $2; next }
+              /^require \(/                { inreq = 1; next }
+              inreq && /^\)/               { inreq = 0; next }
+              /^require [^(]/              { $0 = substr($0, 9); single = 1 }
+              (inreq || single) && NF >= 2 && $1 !~ /^\/\// && $0 !~ /\/\/ indirect/ { print $1 "\t" $2 }
+              { single = 0 }
+            '
+          }
+
+          # Base images (FROM) and pinned tool versions (ARG <NAME>_VERSION=...) of a Dockerfile, as "name<TAB>version".
+          dockerfile_deps() {
+            awk '
+              toupper($1) == "FROM" {
+                img = ""
+                for (i = 2; i <= NF; i++) if ($i !~ /^--/) { img = $i; break }
+                sub(/@sha256:.*/, "", img)
+                slash = match(img, /\/[^\/]*$/); colon = index(substr(img, slash + 1), ":")
+                if (img ~ /^\$/ || colon == 0) next
+                print substr(img, 1, slash + colon - 1) "\t" substr(img, slash + colon + 1)
+              }
+              toupper($1) == "ARG" && $2 ~ /^[A-Z0-9_]+_VERSION=./ {
+                split($2, kv, "=")
+                name = tolower(substr(kv[1], 1, length(kv[1]) - 8)); gsub(/_/, "-", name)
+                print name "\t" kv[2]
+              }
+            '
+          }
+
+          deps_at() {
+            {
+              git show "$1:go.mod" 2>/dev/null | gomod_deps || true
+              git ls-tree --name-only "$1" | { grep '^Dockerfile' || true; } | while read -r f; do
+                git show "$1:$f" | dockerfile_deps
+              done
+            } | sort -u
+          }
+
+          # One bullet per changed dependency. Modules of the same repository (e.g. the 25 aws-sdk-go-v2 modules of a
+          # dependabot group) are collapsed into one bullet, with their versions if they all moved alike.
+          dependency_updates=$(awk -F'\t' '
+            function fmt(name, o, n) {
+              if (o == "") return name " " n " (added)"
+              if (n == "") return name " " o " (removed)"
+              return name " " o " → " n
+            }
+            function root(m,   p, n) {
+              n = split(m, p, "/")
+              if (n >= 3 && p[1] ~ /^(github\.com|gitlab\.com|bitbucket\.org|golang\.org)$/) return p[1] "/" p[2] "/" p[3]
+              return n >= 2 ? p[1] "/" p[2] : m
+            }
+            $1 == "old" { old[$2] = (($2 in old) ? old[$2] ", " : "") $3 }
+            $1 == "new" { new[$2] = (($2 in new) ? new[$2] ", " : "") $3 }
+            END {
+              for (k in old) if (!(k in new)) changed[k] = old[k] "\t"
+              for (k in new) if (old[k] != new[k]) changed[k] = old[k] "\t" new[k]
+              for (k in changed) {
+                split(changed[k], v, "\t")
+                r = (k ~ /^[^\/]*\.[^\/]*\//) ? root(k) : k
+                count[r]++; single[r] = fmt(k, v[1], v[2])
+                alike[r] = (r in alike && alike[r] != changed[k]) ? "" : changed[k]
+              }
+              for (r in count) {
+                if (count[r] == 1) { print "- " single[r]; continue }
+                if (alike[r] != "") { split(alike[r], v, "\t"); print "- " fmt(r "/*", v[1], v[2]) " (" count[r] " modules)" }
+                else print "- " r "/* (" count[r] " modules)"
+              }
+            }' <(deps_at "$LATEST_TAG" | sed 's/^/old\t/'; deps_at HEAD | sed 's/^/new\t/') | sort)
+
+          # The hand-written section between "# Changelog" and the first "## v..." heading (e.g. "## Unreleased") is kept
+          # as written, without its own heading. The Update step drops it from the file.
+          handwritten=""
           first_version_line=""
           if [ -f CHANGELOG.md ]; then
             first_version_line=$(awk '/^## v[0-9]/ {print NR; exit}' CHANGELOG.md)
-            if [ -n "$first_version_line" ]; then
-              preamble_bullets=$(awk -v n="$first_version_line" 'NR > 1 && NR < n && /^- /' CHANGELOG.md)
-              if [ -n "$preamble_bullets" ]; then
-                echo "Merging pre-release section bullets into ${next}:"
-                echo "$preamble_bullets" | sed 's/^/  /'
-                bullets=$(printf '%s\n%s\n' "$preamble_bullets" "$EVALUATE_BULLETS" | sort -u)
-              fi
-            fi
+            handwritten=$(awk -v n="${first_version_line:-0}" '
+              NR > 1 && (n == 0 || NR < n) && !/^## / { lines[++c] = $0; if ($0 ~ /[^[:space:]]/) { if (!first) first = c; last = c } }
+              END { for (i = first; first && i <= last; i++) print lines[i] }
+            ' CHANGELOG.md)
           fi
 
+          section="$handwritten"
+          if [ -n "$dependency_updates" ]; then
+            section="${section:+${section}$'\n\n'}### Dependency updates"$'\n\n'"${dependency_updates}"
+          fi
+          [ -z "$section" ] && section="- Maintenance release"
+
+          echo "CHANGELOG section for ${next}:"
+          echo "$section" | sed 's/^/  /'
           {
             echo 'changelog<<CHANGELOG_EOF'
-            echo "$bullets"
+            echo "$section"
             echo 'CHANGELOG_EOF'
           } >> "$GITHUB_OUTPUT"
           echo "first_version_line=${first_version_line}" >> "$GITHUB_OUTPUT"
@@ -278,7 +344,7 @@ jobs:
         if: steps.evaluate.outputs.outcome == 'safe' && !inputs.dry_run
         env:
           NEXT_VERSION: ${{ steps.next.outputs.version }}
-          BULLETS: ${{ steps.next.outputs.changelog }}
+          SECTION: ${{ steps.next.outputs.changelog }}
           FIRST_VERSION_LINE: ${{ steps.next.outputs.first_version_line }}
         run: |
           set -euo pipefail
@@ -300,7 +366,7 @@ jobs:
           {
             printf '# Changelog\n\n'
             printf '## %s\n\n' "$NEXT_VERSION"
-            printf '%s\n\n' "$BULLETS"
+            printf '%s\n\n' "$SECTION"
             if [ -n "$FIRST_VERSION_LINE" ]; then
               tail -n +"$FIRST_VERSION_LINE" CHANGELOG.md
             fi
@@ -318,13 +384,13 @@ jobs:
           NEXT_VERSION: ${{ steps.next.outputs.version }}
           LATEST_TAG: ${{ steps.latest.outputs.tag }}
           COMMIT_COUNT: ${{ steps.evaluate.outputs.commit_count }}
-          BULLETS: ${{ steps.next.outputs.changelog }}
+          SECTION: ${{ steps.next.outputs.changelog }}
         run: |
           echo "DRY RUN: would release ${NEXT_VERSION} (${COMMIT_COUNT} safe commits since ${LATEST_TAG})"
           if [ -f CHANGELOG.md ]; then
             echo "DRY RUN: would prepend the following section to CHANGELOG.md:"
             printf '  ## %s\n\n' "$NEXT_VERSION"
-            echo "$BULLETS" | sed 's/^/  /'
+            echo "$SECTION" | sed 's/^/  /'
             echo ""
             echo "DRY RUN: would commit 'chore: update changelog for ${NEXT_VERSION}', tag ${NEXT_VERSION}, push atomically"
           else
