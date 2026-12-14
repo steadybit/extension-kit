@@ -8,7 +8,7 @@
 #
 # The CHANGELOG section of the release is the hand-written section above the
 # first version heading (e.g. "## Unreleased"), followed by the dependency
-# updates since the latest tag, taken from go.mod (direct requirements, go and
+# updates since the latest tag, taken from go.mod (requirements, go and
 # toolchain) and the Dockerfiles (base images, ARG <NAME>_VERSION pins).
 #
 # The pushed tag triggers each repo's existing ci.yml (push.tags: 'v*'),
@@ -177,6 +177,7 @@ jobs:
           done <<< "$commit_log"
 
           echo "commit_count=$count" >> "$GITHUB_OUTPUT"
+          echo "unsafe_count=$unsafe_count" >> "$GITHUB_OUTPUT"
           safe_count=$((count - unsafe_count))
 
           if [ "$FORCE_RELEASE" = "true" ] && [ -n "$unsafe_sha" ]; then
@@ -227,6 +228,8 @@ jobs:
         env:
           LATEST_TAG: ${{ steps.latest.outputs.tag }}
           RELEASE_TYPE: ${{ inputs.release_type }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+          UNSAFE_COUNT: ${{ steps.evaluate.outputs.unsafe_count }}
         run: |
           set -euo pipefail
 
@@ -241,7 +244,7 @@ jobs:
           echo "version=$next" >> "$GITHUB_OUTPUT"
           echo "Next version: $next (bump=$RELEASE_TYPE)"
 
-          # Direct requirements and the go/toolchain directives of a go.mod, as "name<TAB>version".
+          # Requirements (direct and indirect) and the go/toolchain directives of a go.mod, as "name<TAB>version".
           gomod_deps() {
             awk '
               /^go [0-9]/                  { print "Go\t" $2; next }
@@ -249,7 +252,7 @@ jobs:
               /^require \(/                { inreq = 1; next }
               inreq && /^\)/               { inreq = 0; next }
               /^require [^(]/              { $0 = substr($0, 9); single = 1 }
-              (inreq || single) && NF >= 2 && $1 !~ /^\/\// && $0 !~ /\/\/ indirect/ { print $1 "\t" $2 }
+              (inreq || single) && NF >= 2 && $1 !~ /^\/\// { print $1 "\t" $2 }
               { single = 0 }
             '
           }
@@ -313,16 +316,30 @@ jobs:
               }
             }' <(deps_at "$LATEST_TAG" | sed 's/^/old\t/'; deps_at HEAD | sed 's/^/new\t/') | sort)
 
-          # The hand-written section between "# Changelog" and the first "## v..." heading (e.g. "## Unreleased") is kept
-          # as written, without its own heading. The Update step drops it from the file.
+          # The hand-written section is what's under the heading above the first "## v..." one (e.g. "## Unreleased"),
+          # kept as written. Text between "# Changelog" and that heading (an intro) stays where it is.
+          intro=""
           handwritten=""
           first_version_line=""
           if [ -f CHANGELOG.md ]; then
             first_version_line=$(awk '/^## v[0-9]/ {print NR; exit}' CHANGELOG.md)
-            handwritten=$(awk -v n="${first_version_line:-0}" '
-              NR > 1 && (n == 0 || NR < n) && !/^## / { lines[++c] = $0; if ($0 ~ /[^[:space:]]/) { if (!first) first = c; last = c } }
-              END { for (i = first; first && i <= last; i++) print lines[i] }
-            ' CHANGELOG.md)
+            first_heading_line=$(awk '/^## / {print NR; exit}' CHANGELOG.md)
+            trimmed() {
+              awk -v from="$1" -v to="$2" '
+                NR >= from && (to == 0 || NR <= to) { lines[++c] = $0; if ($0 ~ /[^[:space:]]/) { if (!first) first = c; last = c } }
+                END { for (i = first; first && i <= last; i++) print lines[i] }
+              ' CHANGELOG.md
+            }
+            intro=$(trimmed 2 $(( ${first_heading_line:-0} > 0 ? first_heading_line - 1 : 0 )))
+            if [ -n "$first_heading_line" ] && [ "$first_heading_line" != "$first_version_line" ]; then
+              handwritten=$(trimmed $((first_heading_line + 1)) $(( ${first_version_line:-0} > 0 ? first_version_line - 1 : 0 )))
+            fi
+          fi
+
+          if [ -z "$handwritten" ] && [ "$FORCE_RELEASE" = "true" ] && [ "${UNSAFE_COUNT:-0}" -gt 0 ]; then
+            msg="Forced release over ${UNSAFE_COUNT} blocking commit(s) without a hand-written CHANGELOG entry"
+            echo "::warning::${msg}"
+            echo ":warning: ${msg}" >> "$GITHUB_STEP_SUMMARY"
           fi
 
           section="$handwritten"
@@ -337,14 +354,18 @@ jobs:
             echo 'changelog<<CHANGELOG_EOF'
             echo "$section"
             echo 'CHANGELOG_EOF'
+            echo 'intro<<CHANGELOG_EOF'
+            echo "$intro"
+            echo 'CHANGELOG_EOF'
+            echo "first_version_line=${first_version_line}"
           } >> "$GITHUB_OUTPUT"
-          echo "first_version_line=${first_version_line}" >> "$GITHUB_OUTPUT"
 
       - name: Update CHANGELOG, commit & tag
         if: steps.evaluate.outputs.outcome == 'safe' && !inputs.dry_run
         env:
           NEXT_VERSION: ${{ steps.next.outputs.version }}
           SECTION: ${{ steps.next.outputs.changelog }}
+          INTRO: ${{ steps.next.outputs.intro }}
           FIRST_VERSION_LINE: ${{ steps.next.outputs.first_version_line }}
         run: |
           set -euo pipefail
@@ -365,6 +386,7 @@ jobs:
 
           {
             printf '# Changelog\n\n'
+            [ -n "$INTRO" ] && printf '%s\n\n' "$INTRO"
             printf '## %s\n\n' "$NEXT_VERSION"
             printf '%s\n\n' "$SECTION"
             if [ -n "$FIRST_VERSION_LINE" ]; then
