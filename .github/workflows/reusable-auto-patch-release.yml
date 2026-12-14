@@ -8,8 +8,9 @@
 #
 # The CHANGELOG section of the release is the hand-written section above the
 # first version heading (e.g. "## Unreleased"), followed by the dependency
-# updates since the latest tag, taken from go.mod (requirements, go and
-# toolchain) and the Dockerfiles (base images, ARG <NAME>_VERSION pins).
+# updates since the latest tag, taken from go.mod (requirements, replacements,
+# go and toolchain), the Dockerfiles (base images) and the <NAME>_VERSION pins
+# in the Dockerfiles, .goreleaser.yaml and versions.txt.
 #
 # The pushed tag triggers each repo's existing ci.yml (push.tags: 'v*'),
 # which runs the existing reusable CI -> GoReleaser -> full release.
@@ -244,20 +245,25 @@ jobs:
           echo "version=$next" >> "$GITHUB_OUTPUT"
           echo "Next version: $next (bump=$RELEASE_TYPE)"
 
-          # Requirements (direct and indirect) and the go/toolchain directives of a go.mod, as "name<TAB>version".
+          # Requirements (direct and indirect), replacements and the go/toolchain directives of a go.mod, as "name<TAB>version".
           gomod_deps() {
             awk '
-              /^go [0-9]/                  { print "Go\t" $2; next }
-              /^toolchain /                { print "Go toolchain\t" $2; next }
-              /^require \(/                { inreq = 1; next }
-              inreq && /^\)/               { inreq = 0; next }
-              /^require [^(]/              { $0 = substr($0, 9); single = 1 }
-              (inreq || single) && NF >= 2 && $1 !~ /^\/\// { print $1 "\t" $2 }
-              { single = 0 }
+              /^go [0-9]/                     { print "Go\t" $2; next }
+              /^toolchain /                   { print "Go toolchain\t" $2; next }
+              /^(require|replace) \(/         { block = $1; next }
+              block != "" && /^\)/            { block = ""; next }
+              /^(require|replace) [^(]/       { kind = $1; $0 = substr($0, 9) }
+              block != "" && kind == ""       { kind = block }
+              kind == "require" && NF >= 2 && $1 !~ /^\/\// { print $1 "\t" $2 }
+              kind == "replace" && $0 ~ /=>/  {
+                split($0, side, "=>"); split(side[1], from, " "); n = split(side[2], to, " ")
+                print from[1] " (replaced)\t" (to[1] == from[1] ? to[n] : to[1] (n > 1 ? " " to[n] : ""))
+              }
+              { kind = "" }
             '
           }
 
-          # Base images (FROM) and pinned tool versions (ARG <NAME>_VERSION=...) of a Dockerfile, as "name<TAB>version".
+          # Base images (FROM) of a Dockerfile, as "name<TAB>version".
           dockerfile_deps() {
             awk '
               toupper($1) == "FROM" {
@@ -268,11 +274,13 @@ jobs:
                 if (img ~ /^\$/ || colon == 0) next
                 print substr(img, 1, slash + colon - 1) "\t" substr(img, slash + colon + 1)
               }
-              toupper($1) == "ARG" && $2 ~ /^[A-Z0-9_]+_VERSION=./ {
-                split($2, kv, "=")
-                name = tolower(substr(kv[1], 1, length(kv[1]) - 8)); gsub(/_/, "-", name)
-                print name "\t" kv[2]
-              }
+            '
+          }
+
+          # Pinned tool versions (<NAME>_VERSION=...) in Dockerfile ARG/ENV, .goreleaser env and versions.txt, as "name<TAB>version".
+          version_pins() {
+            { grep -oE '(^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*_VERSION=[^[:space:]"$]+' || true; } | awk '
+              { sub(/^[^A-Z]/, ""); split($0, kv, "="); name = tolower(substr(kv[1], 1, length(kv[1]) - 8)); gsub(/_/, "-", name); print name "\t" kv[2] }
             '
           }
 
@@ -282,11 +290,14 @@ jobs:
               git ls-tree --name-only "$1" | { grep '^Dockerfile' || true; } | while read -r f; do
                 git show "$1:$f" | dockerfile_deps
               done
+              git ls-tree --name-only "$1" | { grep -E '^(Dockerfile.*|\.goreleaser\.ya?ml|versions\.txt)$' || true; } | while read -r f; do
+                git show "$1:$f" | version_pins
+              done
             } | sort -u
           }
 
-          # One bullet per changed dependency. Modules of the same repository (e.g. the 25 aws-sdk-go-v2 modules of a
-          # dependabot group) are collapsed into one bullet, with their versions if they all moved alike.
+          # One bullet per changed dependency. Modules of the same repository are collapsed into one bullet when they all
+          # moved alike (with the versions), or when there are many of them (e.g. the aws-sdk-go-v2 modules of a dependabot group).
           dependency_updates=$(awk -F'\t' '
             function fmt(name, o, n) {
               if (o == "") return name " " n " (added)"
@@ -306,13 +317,17 @@ jobs:
               for (k in changed) {
                 split(changed[k], v, "\t")
                 r = (k ~ /^[^\/]*\.[^\/]*\//) ? root(k) : k
-                count[r]++; single[r] = fmt(k, v[1], v[2])
+                count[r]++
                 alike[r] = (r in alike && alike[r] != changed[k]) ? "" : changed[k]
               }
+              for (k in changed) {
+                r = (k ~ /^[^\/]*\.[^\/]*\//) ? root(k) : k
+                if (count[r] == 1 || (alike[r] == "" && count[r] < 5)) { split(changed[k], v, "\t"); print "- " fmt(k, v[1], v[2]) }
+              }
               for (r in count) {
-                if (count[r] == 1) { print "- " single[r]; continue }
+                if (count[r] == 1) continue
                 if (alike[r] != "") { split(alike[r], v, "\t"); print "- " fmt(r "/*", v[1], v[2]) " (" count[r] " modules)" }
-                else print "- " r "/* (" count[r] " modules)"
+                else if (count[r] >= 5) print "- " r "/* (" count[r] " modules)"
               }
             }' <(deps_at "$LATEST_TAG" | sed 's/^/old\t/'; deps_at HEAD | sed 's/^/new\t/') | sort)
 
@@ -333,6 +348,11 @@ jobs:
             intro=$(trimmed 2 $(( ${first_heading_line:-0} > 0 ? first_heading_line - 1 : 0 )))
             if [ -n "$first_heading_line" ] && [ "$first_heading_line" != "$first_version_line" ]; then
               handwritten=$(trimmed $((first_heading_line + 1)) $(( ${first_version_line:-0} > 0 ? first_version_line - 1 : 0 )))
+            fi
+            # Entries written above the first heading, without a "## Unreleased" one, are hand-written entries too.
+            if grep -qE '^(- |\* |### )' <<< "$intro"; then
+              handwritten="${intro}${handwritten:+$'\n\n'${handwritten}}"
+              intro=""
             fi
           fi
 
