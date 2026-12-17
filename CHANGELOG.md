@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- feat(extmask): hide user-supplied secrets in what an extension logs or returns as messages. `Args` names the command-line arguments that carry user values (`--env KEY=VALUE`, `-Dkey=value`): `Args.Join` gives the command for logging with those values as `***`, `Args.Values` returns them. `Masker` replaces known values in any text, `MaskHeaders` / `IsSecretHeader` mask credential headers. Values shorter than 4 characters are not hidden.
+- feat(extcmd): `CmdState.MaskValues` hides the given values in every line `GetLines` and `GetMessages` return, so a tool that prints an environment variable or a header it was given doesn't put it into the execution log.
+
 ## 1.13.4
 
 - fix: texts quote values and labels with double quotes instead of single quotes

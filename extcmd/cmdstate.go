@@ -6,6 +6,7 @@ package extcmd
 import (
 	"bytes"
 	"fmt"
+	"github.com/steadybit/extension-kit/extmask"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,14 @@ type CmdState struct {
 	mu                  *sync.Mutex
 	out                 *bytes.Buffer
 	lastPartialLineRead string
+	masker              extmask.Masker
+}
+
+// MaskValues hides the given values in every line GetLines and GetMessages return from now on, e.g. the values of
+// environment variables passed to the command, which it may print. Values shorter than extmask.MinLength are
+// ignored. Call it before the command starts, so no output is read unmasked.
+func (cs *CmdState) MaskValues(values ...string) {
+	cs.masker.Add(values...)
 }
 
 // Wait blocks until the command exits and records its exit code. It must be called
@@ -68,6 +77,9 @@ func (cs *CmdState) GetLines(includePartialLines bool) []string {
 		result = append(result, cs.lastPartialLineRead)
 	}
 
+	for i, l := range result {
+		result[i] = cs.masker.Mask(l)
+	}
 	return result
 }
 
