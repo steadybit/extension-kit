@@ -106,3 +106,14 @@ func TestCmdStateMasksTheStartOfAValueInAPartialLine(t *testing.T) {
 	is.Write([]byte("token=s3cr3t-"))
 	assert.Equal(t, []string{"token=***"}, is.GetLines(true), "the rest of the value may not have been written yet")
 }
+
+func TestCmdStateMasksOnlyCompleteValuesAfterTheCommandExited(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `printf "token=s3cr3t-token, Done: 3 tests"`)
+	cs := NewCmdState(cmd)
+	defer RemoveCmdState(cs.Id)
+	cs.MaskValues("s3cr3t-token", "start-with-s")
+	require.NoError(t, cmd.Start())
+	require.NoError(t, cs.Wait())
+
+	assert.Equal(t, []string{"token=***, Done: 3 tests"}, cs.GetLines(true), "the final line keeps its end")
+}

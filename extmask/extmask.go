@@ -103,14 +103,24 @@ func NewMasker(values ...string) *Masker {
 	return m
 }
 
-// Add adds values to hide. Values shorter than MinLength and duplicates are ignored.
+// Add adds values to hide. Each line of a multi-line value (e.g. a PEM key) is hidden on its own too, as output is
+// often masked line by line. Values and lines shorter than MinLength, and duplicates, are ignored.
 func (m *Masker) Add(values ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, value := range values {
-		if len(value) >= MinLength && !slices.Contains(m.values, value) {
-			m.values = append(m.values, value)
+		m.add(value)
+		if strings.Contains(value, "\n") {
+			for _, line := range strings.Split(value, "\n") {
+				m.add(strings.TrimSuffix(line, "\r"))
+			}
 		}
+	}
+}
+
+func (m *Masker) add(value string) {
+	if len(value) >= MinLength && !slices.Contains(m.values, value) {
+		m.values = append(m.values, value)
 	}
 }
 
@@ -121,7 +131,8 @@ func (m *Masker) Mask(s string) string {
 }
 
 // MaskPartial is Mask for text that may end partway through a value, e.g. a line whose rest has not been written
-// yet: a trailing part that is the start of a known value is replaced by Mask too.
+// yet: a trailing part that is the start of a known value is replaced by Mask too, down to a single character. Use it
+// only for text that may still continue, as it also hides the end of complete text that happens to match.
 func (m *Masker) MaskPartial(s string) string {
 	return m.mask(s, true)
 }

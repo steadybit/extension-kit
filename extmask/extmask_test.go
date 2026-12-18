@@ -143,3 +143,11 @@ func TestMaskerMaskPartial(t *testing.T) {
 	assert.Equal(t, "***", m.MaskPartial("s3cr3t-token"))
 	assert.Equal(t, "", m.MaskPartial(""))
 }
+
+func TestMaskerMultiLineValue(t *testing.T) {
+	m := NewMasker("-----BEGIN KEY-----\r\nMIIEvQIBADANBg\r\n-----END KEY-----\nab")
+	assert.Equal(t, "***\n", m.Mask("MIIEvQIBADANBg\n"), "each line is hidden on its own")
+	assert.Equal(t, "*** ***", m.Mask("-----BEGIN KEY----- -----END KEY-----"))
+	assert.Equal(t, "***", m.Mask("-----BEGIN KEY-----\r\nMIIEvQIBADANBg\r\n-----END KEY-----\nab"), "the whole value too")
+	assert.Equal(t, "ab", m.Mask("ab"), "lines shorter than MinLength are ignored")
+}
