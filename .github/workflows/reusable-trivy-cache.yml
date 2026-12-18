@@ -87,18 +87,19 @@ jobs:
           path: ${{ github.workspace }}/.cache/trivy
           key: ${{ steps.key.outputs.key }}
 
-      # Only once today's entry exists, so the scans always find one.
+      # Only once the default branch has today's entry, so its scans always find one: an entry saved on another ref
+      # (a PR, a feature branch) is not visible there, and gh cache delete removes a key on every ref.
       - name: Delete the older entries
         continue-on-error: true
         env:
           KEY: ${{ steps.key.outputs.key }}
         run: |
-          keys=$(gh cache list --key cache-trivy- --limit 100 --json key --jq '.[].key' | sort -u)
-          if ! grep -qx "$KEY" <<< "$keys"; then
-            echo "::warning::$KEY is not in the cache: keeping the older entries"
+          default_branch=$(gh api "repos/$GH_REPO" --jq .default_branch)
+          if ! gh cache list --key "$KEY" --ref "refs/heads/$default_branch" --json key --jq '.[].key' | grep -qx "$KEY"; then
+            echo "::warning::$KEY is not in the cache of $default_branch: keeping the older entries"
             exit 0
           fi
-          grep -vx "$KEY" <<< "$keys" | while read -r key; do
+          gh cache list --key cache-trivy- --limit 100 --json key --jq '.[].key' | sort -u | grep -vx "$KEY" | while read -r key; do
             echo "Deleting $key"
-            gh cache delete "$key"
+            gh cache delete "$key" || true # another workflow may have deleted it a moment ago
           done
