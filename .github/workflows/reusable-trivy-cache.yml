@@ -1,0 +1,104 @@
+name: Trivy Cache
+
+# Prepares the Trivy cache for the scans of reusable-cve-scan.yml. Call it once per workflow, before the scans:
+#
+#   jobs:
+#     trivy_cache:
+#       uses: steadybit/extension-kit/.github/workflows/reusable-trivy-cache.yml@main
+#       permissions:
+#         actions: write # deletes the older cache entries
+#     cve_scan:
+#       needs: trivy_cache
+#       if: ${{ !cancelled() }} # scan even if this job fails as a whole
+#       uses: steadybit/extension-kit/.github/workflows/reusable-cve-scan.yml@main
+#
+# Why: trivy-action caches Trivy's databases under cache-trivy-<date>, and the entry is saved by whichever scan of
+# the day finishes first. A scan that needs no Java DB (a Go image, an npm project) saves an entry whose Java DB is
+# never refreshed, so every Java image scan downloads the ~1 GB Java DB again. And a new ~1 GB entry each day, never
+# removed, keeps the repository's Actions cache at its 10 GB limit, so GitHub evicts the other caches.
+#
+# This job saves today's entry with both databases before any scan starts: the scans restore it exactly and download
+# nothing. Once today's entry exists, it deletes the older ones. That is the pattern trivy-action's README describes:
+# https://github.com/aquasecurity/trivy-action#cache. Every step may fail without failing the job; the scans then
+# download the databases themselves, as they do without this job.
+#
+# Worth it where scans need the Java DB or the cache is short of space. A repository whose workflows all start at
+# the same time downloads in each of them; start the others a few minutes later so they only find today's entry.
+
+on:
+  workflow_call:
+    inputs:
+      trivy_version:
+        description: 'Trivy version that downloads the databases. Pass the trivy_version given to reusable-cve-scan.yml, if any.'
+        required: false
+        # The default of reusable-cve-scan.yml's trivy_version: change both together.
+        default: 'v0.77.0'
+        type: string
+
+jobs:
+  trivy_cache:
+    name: Prepare the Trivy cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # deletes the older cache entries
+    env:
+      # trivy-action's cache path and key: the path is part of the cache version, so any other spelling would miss.
+      CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Today's key
+        id: key
+        run: echo "key=cache-trivy-$(date +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+
+      # Another workflow of the repository may have saved it already.
+      - name: Look for today's entry
+        id: lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      # The setup-trivy pin of the trivy-action version reusable-cve-scan.yml uses.
+      - name: Install Trivy
+        id: install
+        if: steps.lookup.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: ${{ inputs.trivy_version }}
+          cache: true
+
+      - name: Download the vulnerability and Java databases
+        id: download
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: |
+          trivy image --download-db-only --cache-dir "$CACHE_DIR"
+          trivy image --download-java-db-only --cache-dir "$CACHE_DIR"
+
+      - name: Save today's entry
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: ${{ steps.key.outputs.key }}
+
+      # Only once today's entry exists, so the scans always find one.
+      - name: Delete the older entries
+        continue-on-error: true
+        env:
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          keys=$(gh cache list --key cache-trivy- --limit 100 --json key --jq '.[].key' | sort -u)
+          if ! grep -qx "$KEY" <<< "$keys"; then
+            echo "::warning::$KEY is not in the cache: keeping the older entries"
+            exit 0
+          fi
+          grep -vx "$KEY" <<< "$keys" | while read -r key; do
+            echo "Deleting $key"
+            gh cache delete "$key"
+          done
