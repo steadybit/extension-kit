@@ -421,7 +421,13 @@ jobs:
           echo "Computed version: ${VERSION}"
           # Passed as APT_REFRESH: a Dockerfile that declares it before its apt-get layers gets them
           # rebuilt once a day, so cached layers still pick up the package upgrades.
-          echo "build_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          # A manual run (also the rebuild started by the CVE scan) is meant to pick up package fixes now, so
+          # it gets a value of its own and always refreshes, even if main was already built today.
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "build_date=$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          else
+            echo "build_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4 # NOSONAR githubactions:S7637 - verified action creator
@@ -806,6 +812,28 @@ jobs:
           repo: steadybit/extension-deployer
           inputs: '{"extension":"${{ github.repository }}","version":"${{ needs.build-images.outputs.version }}","revision":"${{ github.sha }}"}'
           token: ${{ steps.app-token.outputs.token }}
+
+  # A manual build of main is usually a rebuild to pick up package fixes (by a person, or by the CVE scan when
+  # it found a fixable OS package), so the image is scanned again right away instead of at the next nightly scan.
+  rescan-cve:
+    name: Rescan main image for CVEs
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    needs: [publish-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start CVE Scan Main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh workflow view cve-scan-main.yml --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "No cve-scan-main.yml in $GITHUB_REPOSITORY, nothing to rescan"
+            exit 0
+          fi
+          gh workflow run cve-scan-main.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "Started CVE Scan Main" >> "$GITHUB_STEP_SUMMARY"
 
   check-go-package:
     name: Check Module Download on Tag
