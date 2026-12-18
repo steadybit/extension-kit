@@ -40,8 +40,9 @@ func (cs *CmdState) MaskValues(values ...string) {
 // logging.
 func (cs *CmdState) Wait() error {
 	err := cs.Cmd.Wait()
-	cs.exitCode.Store(int32(cs.Cmd.ProcessState.ExitCode()))
+	// exited first: whoever sees the exit code also sees that the output is complete
 	cs.exited.Store(true)
+	cs.exitCode.Store(int32(cs.Cmd.ProcessState.ExitCode()))
 	return err
 }
 
