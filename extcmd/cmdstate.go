@@ -6,6 +6,7 @@ package extcmd
 import (
 	"bytes"
 	"fmt"
+	"github.com/steadybit/extension-kit/extmask"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -15,9 +16,20 @@ type CmdState struct {
 	Id                  string
 	Cmd                 *exec.Cmd
 	exitCode            atomic.Int32
+	exited              atomic.Bool
 	mu                  *sync.Mutex
 	out                 *bytes.Buffer
 	lastPartialLineRead string
+	masker              extmask.Masker
+}
+
+// MaskValues hides the given values in every line GetLines and GetMessages return from now on, e.g. the values of
+// environment variables passed to the command, which it may print. Values shorter than extmask.MinLength are
+// ignored. Call it before the command starts, so no output is read unmasked. While the command runs (Wait has not
+// returned), an incomplete last line (includePartialLines) also has a trailing start of a value masked, as its rest
+// may not have been written yet.
+func (cs *CmdState) MaskValues(values ...string) {
+	cs.masker.Add(values...)
 }
 
 // Wait blocks until the command exits and records its exit code. It must be called
@@ -29,6 +41,7 @@ type CmdState struct {
 func (cs *CmdState) Wait() error {
 	err := cs.Cmd.Wait()
 	cs.exitCode.Store(int32(cs.Cmd.ProcessState.ExitCode()))
+	cs.exited.Store(true)
 	return err
 }
 
@@ -64,10 +77,19 @@ func (cs *CmdState) GetLines(includePartialLines bool) []string {
 		cs.lastPartialLineRead = fmt.Sprintf("%s%s", cs.lastPartialLineRead, line)
 	}
 
-	if includePartialLines && len(cs.lastPartialLineRead) > 0 {
-		result = append(result, cs.lastPartialLineRead)
+	for i, l := range result {
+		result[i] = cs.masker.Mask(l)
 	}
 
+	if includePartialLines && len(cs.lastPartialLineRead) > 0 {
+		if cs.exited.Load() {
+			// the output is complete, the line is final
+			result = append(result, cs.masker.Mask(cs.lastPartialLineRead))
+		} else {
+			// the line may end partway through a value whose rest has not been written yet
+			result = append(result, cs.masker.MaskPartial(cs.lastPartialLineRead))
+		}
+	}
 	return result
 }
 

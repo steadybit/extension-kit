@@ -79,6 +79,26 @@ httpClient := &http.Client{Transport: exttls.Transport()}
 tlsConfig := exttls.ClientConfig()
 ```
 
+## Hiding secrets in logs and messages
+
+Users pass secrets to extensions: environment variables for a load test, properties, headers. The agent masks
+keywords such as `password=`, `token=` or an `Authorization` header in the messages it forwards, but a plain value,
+e.g. one a load-test script prints, is only known to the extension. `extmask` hides such values:
+
+```go
+// which arguments carry user values ("--env KEY=VALUE", "-Dkey=value")
+var secretArgs = extmask.Args{Flags: []string{"--env", "-e"}, Prefixes: []string{"-D"}}
+
+log.Info().Msgf("Starting k6: %s", secretArgs.Join(command)) // k6 run --env TOKEN=*** script.js
+
+cmdState := extcmd.NewCmdState(cmd)
+cmdState.MaskValues(secretArgs.Values(command)...) // GetLines and GetMessages return the output with the values hidden
+```
+
+`extmask.NewMasker(values...)` hides values in any other text, and `extmask.MaskHeaders` masks credential headers
+(`Authorization`, `Cookie`, headers named like `*key*`, `*token*`, `*secret*`) before logging them. Values shorter than
+4 characters are not hidden, as they would also hide unrelated output.
+
 ## OpenTelemetry tracing
 
 Extensions can export OpenTelemetry traces so that an operator debugging a slow or

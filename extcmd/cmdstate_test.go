@@ -80,3 +80,40 @@ func TestCmdStateExitCodeIsConcurrencySafe(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, 0, cs.ExitCode())
 }
+
+func TestCmdStateMasksValues(t *testing.T) {
+	is := new(CmdState)
+	is.mu = new(sync.Mutex)
+	is.out = new(bytes.Buffer)
+	is.MaskValues("s3cr3t-token", "abc")
+
+	// a value split across two writes is still hidden, as lines are masked when they are read
+	is.Write([]byte("token=s3cr3t-"))
+	assert.Equal(t, 0, len(is.GetLines(false)))
+	is.Write([]byte("token, abc stays\nlast s3cr3t-token"))
+	assert.Equal(t, []string{"token=***, abc stays\n"}, is.GetLines(false))
+	messages := is.GetMessages(true)
+	assert.Len(t, messages, 1)
+	assert.Equal(t, "last ***", messages[0].Message)
+}
+
+func TestCmdStateMasksTheStartOfAValueInAPartialLine(t *testing.T) {
+	is := new(CmdState)
+	is.mu = new(sync.Mutex)
+	is.out = new(bytes.Buffer)
+	is.MaskValues("s3cr3t-token")
+
+	is.Write([]byte("token=s3cr3t-"))
+	assert.Equal(t, []string{"token=***"}, is.GetLines(true), "the rest of the value may not have been written yet")
+}
+
+func TestCmdStateMasksOnlyCompleteValuesAfterTheCommandExited(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `printf "token=s3cr3t-token, Done: 3 tests"`)
+	cs := NewCmdState(cmd)
+	defer RemoveCmdState(cs.Id)
+	cs.MaskValues("s3cr3t-token", "start-with-s")
+	require.NoError(t, cmd.Start())
+	require.NoError(t, cs.Wait())
+
+	assert.Equal(t, []string{"token=***, Done: 3 tests"}, cs.GetLines(true), "the final line keeps its end")
+}
