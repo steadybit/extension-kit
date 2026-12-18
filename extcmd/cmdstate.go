@@ -24,7 +24,8 @@ type CmdState struct {
 
 // MaskValues hides the given values in every line GetLines and GetMessages return from now on, e.g. the values of
 // environment variables passed to the command, which it may print. Values shorter than extmask.MinLength are
-// ignored. Call it before the command starts, so no output is read unmasked.
+// ignored. Call it before the command starts, so no output is read unmasked. An incomplete last line
+// (includePartialLines) also has a trailing start of a value masked, as its rest may not have been written yet.
 func (cs *CmdState) MaskValues(values ...string) {
 	cs.masker.Add(values...)
 }
@@ -73,12 +74,13 @@ func (cs *CmdState) GetLines(includePartialLines bool) []string {
 		cs.lastPartialLineRead = fmt.Sprintf("%s%s", cs.lastPartialLineRead, line)
 	}
 
-	if includePartialLines && len(cs.lastPartialLineRead) > 0 {
-		result = append(result, cs.lastPartialLineRead)
-	}
-
 	for i, l := range result {
 		result[i] = cs.masker.Mask(l)
+	}
+
+	if includePartialLines && len(cs.lastPartialLineRead) > 0 {
+		// the line may end partway through a value whose rest has not been written yet
+		result = append(result, cs.masker.MaskPartial(cs.lastPartialLineRead))
 	}
 	return result
 }

@@ -96,3 +96,13 @@ func TestCmdStateMasksValues(t *testing.T) {
 	assert.Len(t, messages, 1)
 	assert.Equal(t, "last ***", messages[0].Message)
 }
+
+func TestCmdStateMasksTheStartOfAValueInAPartialLine(t *testing.T) {
+	is := new(CmdState)
+	is.mu = new(sync.Mutex)
+	is.out = new(bytes.Buffer)
+	is.MaskValues("s3cr3t-token")
+
+	is.Write([]byte("token=s3cr3t-"))
+	assert.Equal(t, []string{"token=***"}, is.GetLines(true), "the rest of the value may not have been written yet")
+}

@@ -61,6 +61,13 @@ func TestArgs(t *testing.T) {
 			wantValues: []string{"1", "2", "3"},
 		},
 		{
+			name:       "a prefix ending in '=' (k6 --env=KEY=VALUE)",
+			args:       Args{Flags: []string{"--env"}, Prefixes: []string{"--env="}},
+			command:    []string{"k6", "run", "--env=TOKEN=abc123", "--env", "USER=alice", "--env=", "--env==x"},
+			wantJoined: "k6 run --env=TOKEN=*** --env USER=*** --env= --env==x",
+			wantValues: []string{"abc123", "alice"},
+		},
+		{
 			name:       "the zero value matches nothing",
 			command:    []string{"tool", "--env", "A=B"},
 			wantJoined: "tool --env A=B",
@@ -83,6 +90,10 @@ func TestMasker(t *testing.T) {
 
 	m.Add("later-value")
 	assert.Equal(t, "*** ***", m.Mask("later-value s3cr3t"))
+
+	overlapping := NewMasker("abcd-efgh", "efgh-ijkl")
+	assert.Equal(t, "x *** y", overlapping.Mask("x abcd-efgh-ijkl y"), "overlapping values are hidden as a whole")
+	assert.Equal(t, "*** and ***", overlapping.Mask("abcd-efgh and efgh-ijkl"))
 
 	var zero Masker
 	assert.Equal(t, "s3cr3t", zero.Mask("s3cr3t"))
@@ -121,4 +132,14 @@ func TestMaskHeaders(t *testing.T) {
 		"Content-Type":  {"application/json"},
 	}, redacted)
 	assert.Equal(t, "Bearer abc", headers.Get("Authorization"), "the headers themselves must not change")
+}
+
+func TestMaskerMaskPartial(t *testing.T) {
+	m := NewMasker("s3cr3t-token", "other")
+	assert.Equal(t, "token=***", m.MaskPartial("token=s3cr3t-"), "the start of a value at the end is hidden")
+	assert.Equal(t, "token=*** done", m.MaskPartial("token=s3cr3t-token done"))
+	assert.Equal(t, "token=s3cr3t- done", m.MaskPartial("token=s3cr3t- done"), "only a trailing start is hidden")
+	assert.Equal(t, "token=s3cr3t-", m.Mask("token=s3cr3t-"), "Mask leaves a trailing start alone")
+	assert.Equal(t, "***", m.MaskPartial("s3cr3t-token"))
+	assert.Equal(t, "", m.MaskPartial(""))
 }

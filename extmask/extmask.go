@@ -8,6 +8,9 @@
 // The agent masks keywords such as "password=", "token=" or an Authorization header in the messages it forwards
 // to the platform. A value without such a keyword, e.g. the value of an environment variable a load test prints,
 // is only known to the extension, which is what this package is for.
+//
+// Values are matched as written. A tool that prints a value encoded (URL-encoded, JSON-escaped, base64, e.g. in a
+// Basic Authorization header) is not caught; the agent's keyword masking covers the common headers.
 package extmask
 
 import (
@@ -29,7 +32,8 @@ const MinLength = 4
 type Args struct {
 	// Flags followed by a "key=value" argument, e.g. "--env" for "--env KEY=VALUE".
 	Flags []string
-	// Prefixes of a "key=value" argument, e.g. "-D" for "-Dkey=value". The key must not be empty.
+	// Prefixes of a "key=value" argument, e.g. "-D" for "-Dkey=value", or "--env=" for "--env=KEY=VALUE".
+	// The key must not be empty.
 	Prefixes []string
 	// Keep lists keys (without flag or prefix) whose values stay readable, e.g. properties the extension sets itself.
 	Keep []string
@@ -39,9 +43,10 @@ type Args struct {
 // The command itself is unchanged.
 func (a Args) Mask(command []string) []string {
 	masked := slices.Clone(command)
-	for _, i := range a.indexes(command) {
-		key, _, _ := strings.Cut(command[i], "=")
-		masked[i] = key + "=" + Mask
+	for i := range command {
+		if head, _, ok := a.split(command, i); ok {
+			masked[i] = head + Mask
+		}
 	}
 	return masked
 }
@@ -54,44 +59,41 @@ func (a Args) Join(command []string) string {
 // Values returns the values of the matching arguments, e.g. to hide them in the command's output with a Masker.
 func (a Args) Values(command []string) []string {
 	var values []string
-	for _, i := range a.indexes(command) {
-		_, value, _ := strings.Cut(command[i], "=")
-		values = append(values, value)
+	for i := range command {
+		if _, value, ok := a.split(command, i); ok {
+			values = append(values, value)
+		}
 	}
 	return values
 }
 
-// indexes returns the positions of the "key=value" arguments whose value is to be hidden.
-func (a Args) indexes(command []string) []int {
-	var result []int
-	for i, arg := range command {
-		key, _, found := strings.Cut(arg, "=")
-		if !found {
-			continue
-		}
-		name := ""
-		if i > 0 && slices.Contains(a.Flags, command[i-1]) {
-			name = key
-		} else {
-			for _, prefix := range a.Prefixes {
-				if len(key) > len(prefix) && strings.HasPrefix(key, prefix) {
-					name = strings.TrimPrefix(key, prefix)
-					break
-				}
+// split splits command[i] into everything up to and including the "=" before the value, and the value, if it is a
+// "key=value" argument whose value is to be hidden.
+func (a Args) split(command []string, i int) (head, value string, ok bool) {
+	arg := command[i]
+	rest := ""
+	if i > 0 && slices.Contains(a.Flags, command[i-1]) {
+		rest = arg
+	} else {
+		for _, prefix := range a.Prefixes {
+			if strings.HasPrefix(arg, prefix) {
+				rest = arg[len(prefix):]
+				break
 			}
 		}
-		if name != "" && !slices.Contains(a.Keep, name) {
-			result = append(result, i)
-		}
 	}
-	return result
+	key, value, found := strings.Cut(rest, "=")
+	if !found || key == "" || slices.Contains(a.Keep, key) {
+		return "", "", false
+	}
+	return arg[:len(arg)-len(value)], value, true
 }
 
 // Masker replaces known secret values in text by Mask. It is safe for concurrent use; the zero value hides nothing
 // until values are added.
 type Masker struct {
 	mu     sync.RWMutex
-	values []string // longest first, so a value containing another one is hidden as a whole
+	values []string
 }
 
 // NewMasker returns a Masker hiding the given values.
@@ -110,20 +112,71 @@ func (m *Masker) Add(values ...string) {
 			m.values = append(m.values, value)
 		}
 	}
-	slices.SortStableFunc(m.values, func(a, b string) int { return len(b) - len(a) })
 }
 
-// Mask returns s with every known value replaced by Mask. A nil Masker returns s unchanged.
+// Mask returns s with every known value replaced by Mask. Overlapping or adjacent values become one Mask. A nil
+// Masker returns s unchanged.
 func (m *Masker) Mask(s string) string {
+	return m.mask(s, false)
+}
+
+// MaskPartial is Mask for text that may end partway through a value, e.g. a line whose rest has not been written
+// yet: a trailing part that is the start of a known value is replaced by Mask too.
+func (m *Masker) MaskPartial(s string) string {
+	return m.mask(s, true)
+}
+
+func (m *Masker) mask(s string, partial bool) string {
 	if m == nil {
 		return s
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for _, value := range m.values {
-		s = strings.ReplaceAll(s, value, Mask)
+
+	var hidden []bool // per byte of s
+	hide := func(from, to int) {
+		if hidden == nil {
+			hidden = make([]bool, len(s))
+		}
+		for i := from; i < to; i++ {
+			hidden[i] = true
+		}
 	}
-	return s
+	for _, value := range m.values {
+		for start := 0; start < len(s); {
+			i := strings.Index(s[start:], value)
+			if i < 0 {
+				break
+			}
+			hide(start+i, start+i+len(value))
+			start += i + 1
+		}
+		if partial {
+			for n := min(len(value)-1, len(s)); n > 0; n-- {
+				if strings.HasSuffix(s, value[:n]) {
+					hide(len(s)-n, len(s))
+					break
+				}
+			}
+		}
+	}
+	if hidden == nil {
+		return s
+	}
+
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if !hidden[i] {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		b.WriteString(Mask)
+		for i < len(s) && hidden[i] {
+			i++
+		}
+	}
+	return b.String()
 }
 
 // IsSecretHeader reports whether a header carries credentials: Authorization, Proxy-Authorization, Cookie,
