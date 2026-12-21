@@ -15,6 +15,7 @@ package extmask
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -69,14 +70,23 @@ func (a Args) Values(command []string) []string {
 }
 
 // SecretValues returns the values of the matching arguments whose key looks like it names a secret (IsSecretName),
-// e.g. to hide them in the command's output with a Masker. Hiding every value there would also hide plain settings
+// and the password of any value that is a URL with one ("postgres://user:pw@host"), e.g. to hide them in the
+// command's output with a Masker. Hiding every value there would also hide plain settings
 // such as "users=1000" or "protocol=https" in the output, garbling it and what is parsed from it. A secret under a
 // neutral key is not returned; Mask and Join still hide it in the command.
 func (a Args) SecretValues(command []string) []string {
 	var values []string
 	for i := range command {
-		if _, key, value, ok := a.split(command, i); ok && IsSecretName(key) {
+		_, key, value, ok := a.split(command, i)
+		if !ok {
+			continue
+		}
+		if IsSecretName(key) {
 			values = append(values, value)
+		} else if u, err := url.Parse(value); err == nil && u.User != nil {
+			if password, set := u.User.Password(); set {
+				values = append(values, password)
+			}
 		}
 	}
 	return values
@@ -211,11 +221,12 @@ func (m *Masker) mask(s string, partial bool) string {
 }
 
 // secretNameParts are the parts of a name that mark its value as a secret, e.g. "API_KEY", "token", "DB_PASS",
-// "client_secret", "pwd", "credentials" or "basicAuth".
-var secretNameParts = []string{"key", "token", "secret", "pass", "pwd", "credential", "auth"}
+// "client_secret", "pwd", "credentials", "basicAuth", "COOKIE", "SESSION_ID", "BEARER", "JWT" or "DSN".
+var secretNameParts = []string{"key", "token", "secret", "pass", "pwd", "credential", "auth", "cookie", "session", "bearer", "jwt", "dsn"}
 
 // IsSecretName reports whether a variable or property name looks like it holds a secret: it contains, ignoring case,
-// "key", "token", "secret", "pass" (password, passwd), "pwd", "credential" or "auth".
+// "key", "token", "secret", "pass" (password, passwd), "pwd", "credential", "auth", "cookie", "session", "bearer",
+// "jwt" or "dsn".
 func IsSecretName(name string) bool {
 	lower := strings.ToLower(name)
 	for _, part := range secretNameParts {

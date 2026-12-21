@@ -161,7 +161,7 @@ func TestMaskerMultiLineValue(t *testing.T) {
 
 func TestIsSecretName(t *testing.T) {
 	for _, name := range []string{"API_KEY", "apiKey", "TOKEN", "K6_CLOUD_TOKEN", "client_secret", "PASSWORD", "DB_PASS", "passwd", "PWD",
-		"credentials", "basicAuth", "Authorization"} {
+		"credentials", "basicAuth", "Authorization", "COOKIE", "SESSION_ID", "BEARER", "jwt", "DSN"} {
 		assert.True(t, IsSecretName(name), name)
 	}
 	for _, name := range []string{"", "users", "duration", "PROTOCOL", "LOG_LEVEL", "baseUrl", "rampUpMillis", "debug"} {
@@ -175,6 +175,10 @@ func TestArgsSecretValues(t *testing.T) {
 		"-Dusers=1000", "--env", "API_TOKEN_KEPT=visible"}
 
 	assert.Equal(t, []string{"s3cr3t", "hunter22"}, args.SecretValues(command), "only values whose key names a secret")
+
+	urls := []string{"tool", "--env", "DATABASE_URL=postgres://app:db-pa55@db:5432/shop", "--env", "BASE_URL=https://shop.example.com",
+		"--env", "PROXY=http://user@proxy:3128", "--env", "BROKEN=http://%zz"}
+	assert.Equal(t, []string{"db-pa55"}, args.SecretValues(urls), "the password of a URL value, whatever its key")
 	assert.Equal(t, []string{"s3cr3t", "https", "no-name", "hunter22", "1000"}, args.Values(command))
 	assert.Equal(t, "tool --env API_KEY=*** --env PROTOCOL=*** --env =*** -Dpassword=*** -Dusers=*** --env API_TOKEN_KEPT=visible",
 		args.Join(command), "the command still hides every value")

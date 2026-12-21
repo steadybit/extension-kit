@@ -96,7 +96,8 @@ cmdState.MaskValues(secretArgs.SecretValues(command)...) // GetLines and GetMess
 ```
 
 The command hides every value, but the output hides only the values whose name looks secret (`extmask.IsSecretName`:
-it contains `key`, `token`, `secret`, `pass`, `pwd`, `credential` or `auth`). Hiding every value there would also hide
+it contains `key`, `token`, `secret`, `pass`, `pwd`, `credential`, `auth`, `cookie`, `session`, `bearer`, `jwt` or
+`dsn`), plus the password of a URL value (`postgres://user:pw@host`). Hiding every value there would also hide
 plain settings such as `users=1000` or `PROTOCOL=https` wherever they appear in the output, garbling it and anything
 the extension parses from it. Add values known to be secret, e.g. a token from the configuration, with `MaskValues`.
 

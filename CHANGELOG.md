@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- feat(extmask): `IsSecretName` reports whether a variable or property name looks like it holds a secret (it contains `key`, `token`, `secret`, `pass`, `pwd`, `credential` or `auth`), and `Args.SecretValues` returns only the values of such arguments. Use them to hide values in a tool's output: hiding every user value there also hides plain settings such as `users=1000` and garbles the output
+- feat(extmask): `IsSecretName` reports whether a variable or property name looks like it holds a secret (it contains `key`, `token`, `secret`, `pass`, `pwd`, `credential`, `auth`, `cookie`, `session`, `bearer`, `jwt` or `dsn`), and `Args.SecretValues` returns only the values of such arguments, plus the password of a URL value (`postgres://user:pw@host`). A value entered without a name stays hidden in the command, but not in the output. Use them to hide values in a tool's output: hiding every user value there also hides plain settings such as `users=1000` and garbles the output
 
 ## 1.13.6
 
