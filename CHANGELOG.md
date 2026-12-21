@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.13.5
 
 - feat(extmask): hide user-supplied secrets in what an extension logs or returns as messages. `Args` names the command-line arguments that carry user values (`--env KEY=VALUE`, `--env=KEY=VALUE`, `-Dkey=value`): `Args.Join` gives the command for logging with those values as `***`, `Args.Values` returns them. `Masker` replaces known values in any text (`MaskPartial` also the start of a value at the end of an incomplete line), `MaskHeaders` / `IsSecretHeader` mask credential headers. Values shorter than 4 characters are not hidden.
 - feat(extcmd): `CmdState.MaskValues` hides the given values in every line `GetLines` and `GetMessages` return, also when a line is still incomplete, so a tool that prints an environment variable or a header it was given doesn't put it into the execution log.
+- chore(deps): OpenTelemetry (`otel` exporters 1.47.0 → 1.48.0, `otelhttp` 0.72.0 → 0.73.0, `proto/otlp` 1.11.1 → 1.12.0), `golang.org/x/sys` 0.50.0 → 0.51.0, `golang.org/x/net` 0.63.0 → 0.64.0 (indirect)
 
 ## 1.13.4
 
