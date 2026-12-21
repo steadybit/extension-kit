@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- feat(extmask): `IsSecretName` reports whether a variable or property name looks like it holds a secret (it contains `key`, `token`, `secret`, `pass`, `pwd`, `credential` or `auth`), and `Args.SecretValues` returns only the values of such arguments. Use them to hide values in a tool's output: hiding every user value there also hides plain settings such as `users=1000` and garbles the output
+
 ## 1.13.6
 
 - fix(extmask): `Args` also masks a value whose key is empty when it follows a flag (`--env-var =VALUE`) or a prefix ending in `=` (`--env==VALUE`), e.g. a value entered without a name. Before, it was logged in clear text and not hidden in the output

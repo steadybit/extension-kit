@@ -44,7 +44,7 @@ type Args struct {
 func (a Args) Mask(command []string) []string {
 	masked := slices.Clone(command)
 	for i := range command {
-		if head, _, ok := a.split(command, i); ok {
+		if head, _, _, ok := a.split(command, i); ok {
 			masked[i] = head + Mask
 		}
 	}
@@ -57,10 +57,25 @@ func (a Args) Join(command []string) string {
 }
 
 // Values returns the values of the matching arguments, e.g. to hide them in the command's output with a Masker.
+// Most of them are usually no secrets; see SecretValues for hiding them in output that is read or parsed.
 func (a Args) Values(command []string) []string {
 	var values []string
 	for i := range command {
-		if _, value, ok := a.split(command, i); ok {
+		if _, _, value, ok := a.split(command, i); ok {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// SecretValues returns the values of the matching arguments whose key looks like it names a secret (IsSecretName),
+// e.g. to hide them in the command's output with a Masker. Hiding every value there would also hide plain settings
+// such as "users=1000" or "protocol=https" in the output, garbling it and what is parsed from it. A secret under a
+// neutral key is not returned; Mask and Join still hide it in the command.
+func (a Args) SecretValues(command []string) []string {
+	var values []string
+	for i := range command {
+		if _, key, value, ok := a.split(command, i); ok && IsSecretName(key) {
 			values = append(values, value)
 		}
 	}
@@ -69,7 +84,7 @@ func (a Args) Values(command []string) []string {
 
 // split splits command[i] into everything up to and including the "=" before the value, and the value, if it is a
 // "key=value" argument whose value is to be hidden.
-func (a Args) split(command []string, i int) (head, value string, ok bool) {
+func (a Args) split(command []string, i int) (head, key, value string, ok bool) {
 	arg := command[i]
 	rest := ""
 	// After a flag ("--env =VALUE") or a prefix ending in "=" ("--env==VALUE") the argument is a user value even
@@ -89,9 +104,9 @@ func (a Args) split(command []string, i int) (head, value string, ok bool) {
 	}
 	key, value, found := strings.Cut(rest, "=")
 	if !found || (key == "" && !emptyKey) || (key != "" && slices.Contains(a.Keep, key)) {
-		return "", "", false
+		return "", "", "", false
 	}
-	return arg[:len(arg)-len(value)], value, true
+	return arg[:len(arg)-len(value)], key, value, true
 }
 
 // Masker replaces known secret values in text by Mask. It is safe for concurrent use; the zero value hides nothing
@@ -193,6 +208,22 @@ func (m *Masker) mask(s string, partial bool) string {
 		}
 	}
 	return b.String()
+}
+
+// secretNameParts are the parts of a name that mark its value as a secret, e.g. "API_KEY", "token", "DB_PASS",
+// "client_secret", "pwd", "credentials" or "basicAuth".
+var secretNameParts = []string{"key", "token", "secret", "pass", "pwd", "credential", "auth"}
+
+// IsSecretName reports whether a variable or property name looks like it holds a secret: it contains, ignoring case,
+// "key", "token", "secret", "pass" (password, passwd), "pwd", "credential" or "auth".
+func IsSecretName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, part := range secretNameParts {
+		if strings.Contains(lower, part) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsSecretHeader reports whether a header carries credentials: Authorization, Proxy-Authorization, Cookie,
