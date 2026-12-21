@@ -55,7 +55,7 @@ jobs:
       # Another workflow of the repository may have saved it already.
       - name: Look for today's entry
         id: lookup
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ github.workspace }}/.cache/trivy
           key: ${{ steps.key.outputs.key }}
@@ -82,7 +82,7 @@ jobs:
       - name: Save today's entry
         if: steps.download.outcome == 'success'
         continue-on-error: true
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ github.workspace }}/.cache/trivy
           key: ${{ steps.key.outputs.key }}
