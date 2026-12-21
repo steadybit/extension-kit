@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.13.6
 
 - fix(extmask): `Args` also masks a value whose key is empty when it follows a flag (`--env-var =VALUE`) or a prefix ending in `=` (`--env==VALUE`), e.g. a value entered without a name. Before, it was logged in clear text and not hidden in the output
+- chore(deps): `github.com/klauspost/compress` 1.20.5 → 1.21.0
 
 ## 1.13.5
 
