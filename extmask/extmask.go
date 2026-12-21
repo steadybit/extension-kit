@@ -33,7 +33,7 @@ type Args struct {
 	// Flags followed by a "key=value" argument, e.g. "--env" for "--env KEY=VALUE".
 	Flags []string
 	// Prefixes of a "key=value" argument, e.g. "-D" for "-Dkey=value", or "--env=" for "--env=KEY=VALUE".
-	// The key must not be empty.
+	// The key must not be empty, unless the prefix ends in "=". After a flag, an empty key is masked too.
 	Prefixes []string
 	// Keep lists keys (without flag or prefix) whose values stay readable, e.g. properties the extension sets itself.
 	Keep []string
@@ -72,18 +72,23 @@ func (a Args) Values(command []string) []string {
 func (a Args) split(command []string, i int) (head, value string, ok bool) {
 	arg := command[i]
 	rest := ""
+	// After a flag ("--env =VALUE") or a prefix ending in "=" ("--env==VALUE") the argument is a user value even
+	// without a key; after a prefix like "-D" an empty key ("-D=x") is not one of the arguments meant.
+	emptyKey := false
 	if i > 0 && slices.Contains(a.Flags, command[i-1]) {
 		rest = arg
+		emptyKey = true
 	} else {
 		for _, prefix := range a.Prefixes {
 			if strings.HasPrefix(arg, prefix) {
 				rest = arg[len(prefix):]
+				emptyKey = strings.HasSuffix(prefix, "=")
 				break
 			}
 		}
 	}
 	key, value, found := strings.Cut(rest, "=")
-	if !found || key == "" || slices.Contains(a.Keep, key) {
+	if !found || (key == "" && !emptyKey) || (key != "" && slices.Contains(a.Keep, key)) {
 		return "", "", false
 	}
 	return arg[:len(arg)-len(value)], value, true

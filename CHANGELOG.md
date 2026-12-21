@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- fix(extmask): `Args` also masks a value whose key is empty when it follows a flag (`--env-var =VALUE`) or a prefix ending in `=` (`--env==VALUE`), e.g. a value entered without a name. Before, it was logged in clear text and not hidden in the output
+
 ## 1.13.5
 
 - feat(extmask): hide user-supplied secrets in what an extension logs or returns as messages. `Args` names the command-line arguments that carry user values (`--env KEY=VALUE`, `--env=KEY=VALUE`, `-Dkey=value`): `Args.Join` gives the command for logging with those values as `***`, `Args.Values` returns them. `Masker` replaces known values in any text (`MaskPartial` also the start of a value at the end of an incomplete line), `MaskHeaders` / `IsSecretHeader` mask credential headers. Values shorter than 4 characters are not hidden.

@@ -63,9 +63,16 @@ func TestArgs(t *testing.T) {
 		{
 			name:       "a prefix ending in '=' (k6 --env=KEY=VALUE)",
 			args:       Args{Flags: []string{"--env"}, Prefixes: []string{"--env="}},
-			command:    []string{"k6", "run", "--env=TOKEN=abc123", "--env", "USER=alice", "--env=", "--env==x"},
-			wantJoined: "k6 run --env=TOKEN=*** --env USER=*** --env= --env==x",
-			wantValues: []string{"abc123", "alice"},
+			command:    []string{"k6", "run", "--env=TOKEN=abc123", "--env", "USER=alice", "--env=", "--env==s3cr3t"},
+			wantJoined: "k6 run --env=TOKEN=*** --env USER=*** --env= --env==***",
+			wantValues: []string{"abc123", "alice", "s3cr3t"},
+		},
+		{
+			name:       "an empty key after a flag is masked (a value entered without a name)",
+			args:       Args{Flags: []string{"--env-var"}, Keep: []string{""}},
+			command:    []string{"newman", "--env-var", "=s3cr3t", "--env-var", "a=b"},
+			wantJoined: "newman --env-var =*** --env-var a=***",
+			wantValues: []string{"s3cr3t", "b"},
 		},
 		{
 			name:       "the zero value matches nothing",
