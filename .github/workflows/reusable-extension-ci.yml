@@ -359,7 +359,7 @@ jobs:
 
       - name: SonarCloud Scan
         if: ${{ steps.sonar-auth.outputs.sonar-token != '' }}
-        uses: sonarsource/sonarqube-scan-action@v8  # NOSONAR githubactions:S7637 - verified action creator
+        uses: sonarsource/sonarqube-scan-action@v9  # NOSONAR githubactions:S7637 - verified action creator
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
