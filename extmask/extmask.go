@@ -83,10 +83,8 @@ func (a Args) SecretValues(command []string) []string {
 		}
 		if IsSecretName(key) {
 			values = append(values, value)
-		} else if u, err := url.Parse(value); err == nil && u.User != nil {
-			if password, set := u.User.Password(); set {
-				values = append(values, password)
-			}
+		} else {
+			values = append(values, urlPasswords(value)...)
 		}
 	}
 	return values
@@ -218,6 +216,30 @@ func (m *Masker) mask(s string, partial bool) string {
 		}
 	}
 	return b.String()
+}
+
+// urlPasswords returns the password of a URL value ("postgres://user:pw@host") as written and, if it is
+// percent-encoded ("p%40ss"), also decoded: a tool may print either.
+func urlPasswords(value string) []string {
+	u, err := url.Parse(value)
+	if err != nil || u.User == nil {
+		return nil
+	}
+	password, set := u.User.Password()
+	if !set {
+		return nil
+	}
+	passwords := []string{password}
+	_, authority, _ := strings.Cut(value, "//")
+	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+		authority = authority[:end]
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		if _, raw, _ := strings.Cut(authority[:at], ":"); raw != password {
+			passwords = append(passwords, raw)
+		}
+	}
+	return passwords
 }
 
 // secretNameParts are the parts of a name that mark its value as a secret, e.g. "API_KEY", "token", "DB_PASS",

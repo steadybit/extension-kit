@@ -179,6 +179,9 @@ func TestArgsSecretValues(t *testing.T) {
 	urls := []string{"tool", "--env", "DATABASE_URL=postgres://app:db-pa55@db:5432/shop", "--env", "BASE_URL=https://shop.example.com",
 		"--env", "PROXY=http://user@proxy:3128", "--env", "BROKEN=http://%zz"}
 	assert.Equal(t, []string{"db-pa55"}, args.SecretValues(urls), "the password of a URL value, whatever its key")
+
+	encoded := []string{"tool", "--env", "DATABASE_URL=postgres://app:p%40ss%2fw0rd@db/shop?x=a@b", "--env", "CACHE=redis://:s3cret99@r:6379"}
+	assert.Equal(t, []string{"p@ss/w0rd", "p%40ss%2fw0rd", "s3cret99"}, args.SecretValues(encoded), "decoded and as written")
 	assert.Equal(t, []string{"s3cr3t", "https", "no-name", "hunter22", "1000"}, args.Values(command))
 	assert.Equal(t, "tool --env API_KEY=*** --env PROTOCOL=*** --env =*** -Dpassword=*** -Dusers=*** --env API_TOKEN_KEPT=visible",
 		args.Join(command), "the command still hides every value")
