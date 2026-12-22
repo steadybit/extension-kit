@@ -158,3 +158,31 @@ func TestMaskerMultiLineValue(t *testing.T) {
 	assert.Equal(t, "***", m.Mask("-----BEGIN KEY-----\r\nMIIEvQIBADANBg\r\n-----END KEY-----\nab"), "the whole value too")
 	assert.Equal(t, "ab", m.Mask("ab"), "lines shorter than MinLength are ignored")
 }
+
+func TestIsSecretName(t *testing.T) {
+	for _, name := range []string{"API_KEY", "apiKey", "TOKEN", "K6_CLOUD_TOKEN", "client_secret", "PASSWORD", "DB_PASS", "passwd", "PWD",
+		"credentials", "basicAuth", "Authorization", "COOKIE", "SESSION_ID", "BEARER", "jwt", "DSN"} {
+		assert.True(t, IsSecretName(name), name)
+	}
+	for _, name := range []string{"", "users", "duration", "PROTOCOL", "LOG_LEVEL", "baseUrl", "rampUpMillis", "debug"} {
+		assert.False(t, IsSecretName(name), name)
+	}
+}
+
+func TestArgsSecretValues(t *testing.T) {
+	args := Args{Flags: []string{"--env"}, Prefixes: []string{"-D"}, Keep: []string{"API_TOKEN_KEPT"}}
+	command := []string{"tool", "--env", "API_KEY=s3cr3t", "--env", "PROTOCOL=https", "--env", "=no-name", "-Dpassword=hunter22",
+		"-Dusers=1000", "--env", "API_TOKEN_KEPT=visible"}
+
+	assert.Equal(t, []string{"s3cr3t", "hunter22"}, args.SecretValues(command), "only values whose key names a secret")
+
+	urls := []string{"tool", "--env", "DATABASE_URL=postgres://app:db-pa55@db:5432/shop", "--env", "BASE_URL=https://shop.example.com",
+		"--env", "PROXY=http://user@proxy:3128", "--env", "BROKEN=http://%zz"}
+	assert.Equal(t, []string{"db-pa55"}, args.SecretValues(urls), "the password of a URL value, whatever its key")
+
+	encoded := []string{"tool", "--env", "DATABASE_URL=postgres://app:p%40ss%2fw0rd@db/shop?x=a@b", "--env", "CACHE=redis://:s3cret99@r:6379"}
+	assert.Equal(t, []string{"p@ss/w0rd", "p%40ss%2fw0rd", "s3cret99"}, args.SecretValues(encoded), "decoded and as written")
+	assert.Equal(t, []string{"s3cr3t", "https", "no-name", "hunter22", "1000"}, args.Values(command))
+	assert.Equal(t, "tool --env API_KEY=*** --env PROTOCOL=*** --env =*** -Dpassword=*** -Dusers=*** --env API_TOKEN_KEPT=visible",
+		args.Join(command), "the command still hides every value")
+}
