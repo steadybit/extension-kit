@@ -291,6 +291,35 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The check to require in branch protection. GitHub counts a skipped required check as passed, so a failed
+  # e2e test, which skips the audit, would not block a merge. The matrix jobs can't be required themselves:
+  # their names differ per extension and stay unexpanded when the job is skipped.
+  e2e-result:
+    name: E2E Result
+    needs: [changes, e2e-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the result of the e2e tests
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          MODE: ${{ needs.changes.outputs.mode }}
+          E2E_RESULT: ${{ needs.e2e-tests.result }}
+        run: |
+          echo "Detect Changes: $CHANGES_RESULT, build mode: $MODE, e2e tests: $E2E_RESULT"
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::Detect Changes did not succeed ($CHANGES_RESULT)"
+            exit 1
+          fi
+          # Only a full build runs the e2e tests, the other modes skip them on purpose.
+          if [ "$E2E_RESULT" = "success" ] || { [ "$MODE" != "full" ] && [ "$E2E_RESULT" = "skipped" ]; }; then
+            exit 0
+          fi
+          echo "::error::The e2e tests did not succeed ($E2E_RESULT)"
+          exit 1
+
   audit:
     name: Audit
     needs: [changes, e2e-tests]
