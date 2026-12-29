@@ -15,6 +15,15 @@ on:
         required: true
         description: |
           If set to true, the workflow will build Linux packages
+      build_images_with_goreleaser:
+        type: boolean
+        required: false
+        default: false
+        description: |
+          Build the binaries, the Linux packages and the container image in one GoReleaser run
+          (`dockers_v2` in .goreleaser.yaml) instead of compiling once in the Dockerfile and once for the
+          packages. Requires a Dockerfile that copies the binaries GoReleaser built. The packages are
+          uploaded and the Github release is created only after the audit passed.
       runs_on:
         type: string
         required: false
@@ -269,6 +278,15 @@ jobs:
           go-version: ${{ inputs.go_version }}
           check-latest: true
 
+      - name: Install GoReleaser
+        # `make container`, which the e2e tests run, builds the image with goreleaser.
+        if: ${{ inputs.e2e_runtimes != '' && inputs.build_images_with_goreleaser }}
+        uses: goreleaser/goreleaser-action@v7  # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          distribution: goreleaser
+          version: ${{ inputs.goreleaser_version }}
+          install-only: true
+
       - name: Prepare audit
         if: ${{ inputs.e2e_runtimes != '' && inputs.run_make_prepare_audit }}
         run: |
@@ -347,6 +365,15 @@ jobs:
           go-version: ${{ inputs.go_version }}
           check-latest: true
 
+      - name: Install GoReleaser
+        # `make container`, which the e2e tests run, builds the image with goreleaser.
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: goreleaser/goreleaser-action@v7  # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          distribution: goreleaser
+          version: ${{ inputs.goreleaser_version }}
+          install-only: true
+
       - name: Prepare audit
         if: ${{ inputs.run_make_prepare_audit }}
         run: |
@@ -416,7 +443,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       image_version: ${{ steps.compute_version.outputs.version }}
-      image_digest: ${{ steps.build.outputs.digest }}
+      image_digest: ${{ steps.build.outputs.digest || steps.goreleaser_digest.outputs.digest }}
       version_bump_available: ${{ env.version_bump_available }}
     env:
       version_bump_available: ${{ (inputs.VERSION_BUMPER_APPID != '' && secrets.VERSION_BUMPER_SECRET  != '') && 'true' || 'false' }}
@@ -437,7 +464,8 @@ jobs:
         # "{{ incpatch .Version }}-{{ .CommitTimestamp }}-next" so the binary's
         # ldflags version (computed by goreleaser inside the Dockerfile) and the
         # VERSION build-arg (computed here) derive identically from the same
-        # commit. Can be replaced when we implement BM 16299
+        # commit. With build_images_with_goreleaser it is handed to goreleaser as the tag to build
+        # (BM 9985); the computation goes away once every extension builds that way.
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
@@ -478,7 +506,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
 
       - name: "[release] Build Docker image release candidate"
-        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' && !inputs.build_images_with_goreleaser }}
         uses: docker/build-push-action@v7 # NOSONAR githubactions:S7637 - verified action creator
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
@@ -501,7 +529,7 @@ jobs:
 
       - name: "[release] Snyk monitor docker image release candidate"
         # we need to run monitor before test to be able to ignore issues
-        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' && !inputs.build_images_with_goreleaser }}
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_REGISTRY_USERNAME: ${{ github.actor }}
@@ -522,6 +550,7 @@ jobs:
 
       - name: Build and push Docker image (staging tag)
         id: build
+        if: ${{ !inputs.build_images_with_goreleaser }}
         uses: docker/build-push-action@v7 # NOSONAR githubactions:S7637 - verified action creator
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
@@ -543,14 +572,83 @@ jobs:
             REVISION=${{ github.sha }}
             APT_REFRESH=${{ steps.compute_version.outputs.build_date }}
 
+      - uses: actions/setup-go@v7
+        if: ${{ inputs.build_images_with_goreleaser }}
+        with:
+          go-version: ${{ inputs.go_version }}
+          check-latest: true
+
+      - name: Export GPG key
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && github.event_name != 'pull_request' }}
+        env:
+          SECRET: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+        run: echo -n "$SECRET" > gpg.key
+
+      - name: Build binaries, packages and Docker image with GoReleaser (staging tag)
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: goreleaser/goreleaser-action@v7  # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          distribution: goreleaser
+          version: ${{ inputs.goreleaser_version }}
+          # Always a release build, never --snapshot: a snapshot does not push the image. The version of a
+          # build that is not a release comes from GORELEASER_CURRENT_TAG, a tag that does not exist, hence
+          # --skip=validate. Nothing is published here: the release step is disabled, the image only gets
+          # the staging tag and the packages stay in ./dist.
+          args: release --clean --skip=validate${{ github.event_name == 'pull_request' && ',sign' || '' }}
+        env:
+          GORELEASER_CURRENT_TAG: v${{ steps.compute_version.outputs.version }}
+          RELEASE_DISABLED: "true"
+          IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
+          # The run id keeps two runs of the same commit (a push to main and a release tag) apart.
+          IMAGE_TAG: build-${{ github.sha }}-${{ github.run_id }}
+          APT_REFRESH: ${{ steps.compute_version.outputs.build_date }}
+          NFPM_KEY_FILE: gpg.key
+          NFPM_DEFAULT_PASSPHRASE: ${{ secrets.MAVEN_GPG_PRIVATE_KEY_PASSWORD }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read the digest of the staged image
+        id: goreleaser_digest
+        if: ${{ inputs.build_images_with_goreleaser }}
+        env:
+          STAGING_IMAGE: ghcr.io/${{ github.repository }}:build-${{ github.sha }}-${{ github.run_id }}
+        run: |
+          digest=$(docker buildx imagetools inspect "$STAGING_IMAGE" --format '{{.Manifest.Digest}}')
+          [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $STAGING_IMAGE"; exit 1; }
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: "[release] Snyk monitor staged docker image as release candidate"
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' && inputs.build_images_with_goreleaser }}
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_REGISTRY_USERNAME: ${{ github.actor }}
+          SNYK_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          SNYK_ORG_ID: ${{ vars.SNYK_ORG_ID }}
+          STAGING_IMAGE: ghcr.io/${{ github.repository }}@${{ steps.goreleaser_digest.outputs.digest }}
+        run: snyk container monitor "$STAGING_IMAGE" --org="$SNYK_ORG_ID" --file=Dockerfile --severity-threshold=high --project-name="$GITHUB_REPOSITORY" --target-reference=release-candidate
+
+      - name: Keep packages and release files for the jobs after the audit
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Linux Packages
+          path: |
+            ./dist/*.deb
+            ./dist/*.rpm
+            ./dist/*.tar.gz
+            ./dist/checksums.txt
+            ./dist/CHANGELOG.md
+          retention-days: 7
+
   publish-images:
-    name: Publish Docker Images
+    name: ${{ inputs.build_images_with_goreleaser && 'Publish' || 'Publish Docker Images' }}
     needs: [audit, build-images]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
       packages: write
+      # for the upload of the Linux packages
+      id-token: write
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4 # NOSONAR githubactions:S7637 - verified action creator
@@ -584,10 +682,52 @@ jobs:
 
       - name: "[release] Create Github Release"
         # If build_linux_packages is true, goreleaser will create the release
-        if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.build_linux_packages }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.build_linux_packages && !inputs.build_images_with_goreleaser }}
         run: gh release create "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the packages and release files the build-images job built
+        if: ${{ inputs.build_images_with_goreleaser && github.event_name != 'pull_request' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: Linux Packages
+          path: ./dist
+
+      - name: "[build] Upload packages to gcp internal repositories"
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && github.event_name != 'pull_request' }}
+        uses: steadybit/.github/actions/gar-upload-linux-packages@main
+        with:
+          workload_identity_provider: ${{ secrets.GCP_ARTIFACT_REGISTRY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_SA }}
+          project_id: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_ID }}
+          location: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_LOCATION }}
+          deb_repository: ${{ inputs.gcp_deb_dev_artifact_registry }}
+          yum_repository: ${{ inputs.gcp_yum_dev_artifact_registry }}
+          packages_dir: ./dist
+
+      - name: "[release] Upload packages to gcp public repositories"
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && startsWith(github.ref, 'refs/tags/') }}
+        uses: steadybit/.github/actions/gar-upload-linux-packages@main
+        with:
+          workload_identity_provider: ${{ secrets.GCP_ARTIFACT_REGISTRY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_SA }}
+          project_id: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_ID }}
+          location: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_LOCATION }}
+          deb_repository: ${{ inputs.gcp_deb_public_artifact_registry }}
+          yum_repository: ${{ inputs.gcp_yum_public_artifact_registry }}
+          packages_dir: ./dist
+
+      - name: "[release] Create Github Release with the files goreleaser built"
+        # Created here and not by goreleaser, so a release exists only once the audit passed.
+        if: ${{ startsWith(github.ref, 'refs/tags/') && inputs.build_images_with_goreleaser }}
+        run: |
+          shopt -s nullglob
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --verify-tag \
+            --notes-file dist/CHANGELOG.md dist/checksums.txt dist/*.deb dist/*.rpm dist/*.tar.gz
+        env:
+          # The personal token keeps the release event visible to other workflows, as with goreleaser before.
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN_GORELEASER || secrets.GITHUB_TOKEN }}
 
   snyk-monitor:
     name: "[Release] Snyk Monitor latest"
@@ -603,7 +743,9 @@ jobs:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
   build-packages:
-    if: ${{ inputs.build_linux_packages }}
+    # With build_images_with_goreleaser the build-images job builds the packages and publish-images uploads
+    # them. This job is then skipped, which still satisfies it as a required check.
+    if: ${{ inputs.build_linux_packages && !inputs.build_images_with_goreleaser }}
     name: Build Linux Packages
     needs: [audit]
     permissions:
