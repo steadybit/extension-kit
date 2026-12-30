@@ -15,6 +15,19 @@ on:
         required: true
         description: |
           If set to true, the workflow will build Linux packages
+      build_images_with_goreleaser:
+        type: boolean
+        required: false
+        default: false
+        description: |
+          Build the binaries, the Linux packages and the container image in one GoReleaser run
+          (`dockers_v2` in .goreleaser.yaml) instead of compiling once in the Dockerfile and once for the
+          packages. Requires a Dockerfile that copies the binaries GoReleaser built. That run starts once
+          the audit passed and publishes what it builds right away: the image under its final tags, the
+          packages and, on a tag, the Github release.
+          The build then runs in the job "Publish Docker Images": add `extension-ci / Publish Docker Images` to
+          the required checks of the repository, the checks "Build Docker Images" and "Build Linux Packages" no
+          longer cover it. `.goreleaser.yaml` has to ignore the helm chart tags (`git.ignore_tags`).
       runs_on:
         type: string
         required: false
@@ -87,7 +100,8 @@ on:
         description: |
           JSON list of runtimes to run the E2E tests with, e.g. '["docker", "containerd", "cri-o"]'.
           When set, `make e2e-test` runs once per runtime (E2E_RUNTIMES=<runtime>), in parallel with the
-          image build, and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
+          image build (unless build_images_with_goreleaser is set, then the image is built after the audit),
+          and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
       ci_skip_paths:
         type: string
         required: false
@@ -269,6 +283,15 @@ jobs:
           go-version: ${{ inputs.go_version }}
           check-latest: true
 
+      - name: Install GoReleaser
+        # `make container`, which the e2e tests run, builds the image with goreleaser.
+        if: ${{ inputs.e2e_runtimes != '' && inputs.build_images_with_goreleaser }}
+        uses: goreleaser/goreleaser-action@v7  # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          distribution: goreleaser
+          version: ${{ inputs.goreleaser_version }}
+          install-only: true
+
       - name: Prepare audit
         if: ${{ inputs.e2e_runtimes != '' && inputs.run_make_prepare_audit }}
         run: |
@@ -347,6 +370,15 @@ jobs:
           go-version: ${{ inputs.go_version }}
           check-latest: true
 
+      - name: Install GoReleaser
+        # `make container`, which the e2e tests run, builds the image with goreleaser.
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: goreleaser/goreleaser-action@v7  # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          distribution: goreleaser
+          version: ${{ inputs.goreleaser_version }}
+          install-only: true
+
       - name: Prepare audit
         if: ${{ inputs.run_make_prepare_audit }}
         run: |
@@ -404,7 +436,11 @@ jobs:
   # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit passed,
   # so an image that failed the audit is never published. The ghcr cleanup removes the staging tags
   # after 30 days.
+  # With build_images_with_goreleaser none of this applies: nothing is built before the audit passed and there
+  # is no staging tag.
   build-images:
+    # With build_images_with_goreleaser this job only computes the versions: goreleaser builds and publishes in
+    # the publish-images job, after the audit. It keeps running because it is a required check.
     name: Build Docker Images
     needs: [changes]
     if: ${{ needs.changes.outputs.mode == 'full' }}
@@ -417,6 +453,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       image_version: ${{ steps.compute_version.outputs.version }}
       image_digest: ${{ steps.build.outputs.digest }}
+      build_date: ${{ steps.compute_version.outputs.build_date }}
       version_bump_available: ${{ env.version_bump_available }}
     env:
       version_bump_available: ${{ (inputs.VERSION_BUMPER_APPID != '' && secrets.VERSION_BUMPER_SECRET  != '') && 'true' || 'false' }}
@@ -437,7 +474,8 @@ jobs:
         # "{{ incpatch .Version }}-{{ .CommitTimestamp }}-next" so the binary's
         # ldflags version (computed by goreleaser inside the Dockerfile) and the
         # VERSION build-arg (computed here) derive identically from the same
-        # commit. Can be replaced when we implement BM 16299
+        # commit. With build_images_with_goreleaser it is handed to goreleaser as the tag to build
+        # (BM 9985); the computation goes away once every extension builds that way.
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
@@ -459,12 +497,15 @@ jobs:
           fi
 
       - name: Set up QEMU
+        if: ${{ !inputs.build_images_with_goreleaser }}
         uses: docker/setup-qemu-action@v4 # NOSONAR githubactions:S7637 - verified action creator
 
       - name: Set up Docker Buildx
+        if: ${{ !inputs.build_images_with_goreleaser }}
         uses: docker/setup-buildx-action@v4 # NOSONAR githubactions:S7637 - verified action creator
 
       - name: Log in to the container registry
+        if: ${{ !inputs.build_images_with_goreleaser }}
         uses: docker/login-action@v4 # NOSONAR githubactions:S7637 - verified action creator
         with:
           registry: ghcr.io
@@ -478,7 +519,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
 
       - name: "[release] Build Docker image release candidate"
-        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' && !inputs.build_images_with_goreleaser }}
         uses: docker/build-push-action@v7 # NOSONAR githubactions:S7637 - verified action creator
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
@@ -496,12 +537,12 @@ jobs:
             APT_REFRESH=${{ steps.compute_version.outputs.build_date }}
 
       - name: "[release] Set up Snyk CLI"
-        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' && !inputs.build_images_with_goreleaser }}
         uses: steadybit/extension-kit/.github/actions/setup-snyk@main # NOSONAR githubactions:S7637 - our own action
 
       - name: "[release] Snyk monitor docker image release candidate"
         # we need to run monitor before test to be able to ignore issues
-        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.snyk_available == 'true' && !inputs.build_images_with_goreleaser }}
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_REGISTRY_USERNAME: ${{ github.actor }}
@@ -522,6 +563,7 @@ jobs:
 
       - name: Build and push Docker image (staging tag)
         id: build
+        if: ${{ !inputs.build_images_with_goreleaser }}
         uses: docker/build-push-action@v7 # NOSONAR githubactions:S7637 - verified action creator
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
@@ -544,13 +586,16 @@ jobs:
             APT_REFRESH=${{ steps.compute_version.outputs.build_date }}
 
   publish-images:
+    # The name stays the same on both paths: an expression is shown unevaluated when the job is skipped.
     name: Publish Docker Images
     needs: [audit, build-images]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.build_images_with_goreleaser && 60 || 15 }}
     permissions:
       contents: write
       packages: write
+      # for the upload of the Linux packages
+      id-token: write
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4 # NOSONAR githubactions:S7637 - verified action creator
@@ -563,12 +608,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata (tags) for Docker
+        if: ${{ !inputs.build_images_with_goreleaser }}
         id: meta
         uses: docker/metadata-action@v6 # NOSONAR githubactions:S7637 - verified action creator
         with:
           images: ghcr.io/${{ github.repository }}
 
       - name: Tag the audited image
+        if: ${{ !inputs.build_images_with_goreleaser }}
         # Copies the manifest this run built to the real tags, without rebuilding or pulling the image. It is
         # addressed by its digest, which no other run (or re-run) pushing to the staging tag can change.
         env:
@@ -584,10 +631,118 @@ jobs:
 
       - name: "[release] Create Github Release"
         # If build_linux_packages is true, goreleaser will create the release
-        if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.build_linux_packages }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.build_linux_packages && !inputs.build_images_with_goreleaser }}
         run: gh release create "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout repository
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # The build runs code of the pull request in a job that may write packages and releases.
+          persist-credentials: false
+
+      - name: Remove non-semver tags (from helmchart) for goreleaser to work properly
+        if: ${{ inputs.build_images_with_goreleaser }}
+        run: |
+          git tag -d $(git tag -l | grep -v "^v[0-9]*.[0-9]*.[0-9]*")
+
+      - uses: actions/setup-go@v7
+        if: ${{ inputs.build_images_with_goreleaser }}
+        with:
+          go-version: ${{ inputs.go_version }}
+          check-latest: true
+
+      - name: Set up QEMU
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: docker/setup-qemu-action@v4 # NOSONAR githubactions:S7637 - verified action creator
+
+      - name: Compute the image tags
+        id: image_tags
+        if: ${{ inputs.build_images_with_goreleaser }}
+        env:
+          IMAGE_VERSION: ${{ needs.build-images.outputs.image_version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        # The same two tags as without goreleaser: a release gets its tag and `latest`, any other build its
+        # computed version and `pr-<number>` or the branch name.
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "alias=latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${IMAGE_VERSION}" >> "$GITHUB_OUTPUT"
+            if [ -n "${PR_NUMBER}" ]; then
+              echo "alias=pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+            else
+              # A branch name may hold characters a tag must not.
+              echo "alias=$(printf '%s' "${GITHUB_REF_NAME}" | sed -E 's/[^A-Za-z0-9_.-]+/-/g; s/^[.-]+//' | cut -c1-128)" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Export GPG key
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && github.event_name != 'pull_request' }}
+        env:
+          SECRET: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+        run: echo -n "$SECRET" > gpg.key
+
+      - name: Build and publish binaries, packages and Docker image with GoReleaser
+        if: ${{ inputs.build_images_with_goreleaser }}
+        uses: goreleaser/goreleaser-action@v7  # NOSONAR githubactions:S7637 - verified action creator
+        with:
+          distribution: goreleaser
+          version: ${{ inputs.goreleaser_version }}
+          # Always a release build, never --snapshot: a snapshot does not push the image. A build that is not
+          # a release gets its version from GORELEASER_CURRENT_TAG, a tag that does not exist, hence
+          # --skip=validate, and it creates no Github release.
+          args: release --clean ${{ !startsWith(github.ref, 'refs/tags/') && format('--skip=validate{0}', github.event_name == 'pull_request' && ',sign' || '') || '' }}
+        env:
+          GORELEASER_CURRENT_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', needs.build-images.outputs.image_version) }}
+          RELEASE_DISABLED: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
+          IMAGE_TAG: ${{ steps.image_tags.outputs.tag }}
+          IMAGE_TAG_ALIAS: ${{ steps.image_tags.outputs.alias }}
+          APT_REFRESH: ${{ needs.build-images.outputs.build_date }}
+          NFPM_KEY_FILE: gpg.key
+          # A pull request signs nothing and creates no release, so it gets neither the passphrase nor the
+          # personal token. Only the release needs that token, to keep the release event visible to other workflows.
+          NFPM_DEFAULT_PASSPHRASE: ${{ github.event_name != 'pull_request' && secrets.MAVEN_GPG_PRIVATE_KEY_PASSWORD || '' }}
+          GITHUB_TOKEN: ${{ startsWith(github.ref, 'refs/tags/') && secrets.PAT_TOKEN_GORELEASER || secrets.GITHUB_TOKEN }}
+
+      - name: "[build] attach linux packages to workflow"
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Linux Packages
+          path: |
+            ./dist/*.deb
+            ./dist/*.rpm
+          retention-days: 7
+
+      - name: "[build] Upload packages to gcp internal repositories"
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && github.event_name != 'pull_request' }}
+        uses: steadybit/.github/actions/gar-upload-linux-packages@main
+        with:
+          workload_identity_provider: ${{ secrets.GCP_ARTIFACT_REGISTRY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_SA }}
+          project_id: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_ID }}
+          location: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_LOCATION }}
+          deb_repository: ${{ inputs.gcp_deb_dev_artifact_registry }}
+          yum_repository: ${{ inputs.gcp_yum_dev_artifact_registry }}
+          packages_dir: ./dist
+
+      - name: "[release] Upload packages to gcp public repositories"
+        if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && startsWith(github.ref, 'refs/tags/') }}
+        uses: steadybit/.github/actions/gar-upload-linux-packages@main
+        with:
+          workload_identity_provider: ${{ secrets.GCP_ARTIFACT_REGISTRY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_SA }}
+          project_id: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_ID }}
+          location: ${{ vars.GCP_ARTIFACT_REGISTRY_PROJECT_LOCATION }}
+          deb_repository: ${{ inputs.gcp_deb_public_artifact_registry }}
+          yum_repository: ${{ inputs.gcp_yum_public_artifact_registry }}
+          packages_dir: ./dist
 
   snyk-monitor:
     name: "[Release] Snyk Monitor latest"
@@ -603,7 +758,9 @@ jobs:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
   build-packages:
-    if: ${{ inputs.build_linux_packages }}
+    # With build_images_with_goreleaser the publish-images job builds and uploads the packages. This job is then
+    # skipped, which still satisfies it as a required check.
+    if: ${{ inputs.build_linux_packages && !inputs.build_images_with_goreleaser }}
     name: Build Linux Packages
     needs: [audit]
     permissions:
