@@ -25,6 +25,9 @@ on:
           packages. Requires a Dockerfile that copies the binaries GoReleaser built. That run starts once
           the audit passed and publishes what it builds right away: the image under its final tags, the
           packages and, on a tag, the Github release.
+          The build then runs in the job "Build and Publish": add `extension-ci / Build and Publish` to the
+          required checks of the repository, the checks "Build Docker Images" and "Build Linux Packages" no
+          longer cover it. `.goreleaser.yaml` has to ignore the helm chart tags (`git.ignore_tags`).
       runs_on:
         type: string
         required: false
@@ -97,7 +100,8 @@ on:
         description: |
           JSON list of runtimes to run the E2E tests with, e.g. '["docker", "containerd", "cri-o"]'.
           When set, `make e2e-test` runs once per runtime (E2E_RUNTIMES=<runtime>), in parallel with the
-          image build, and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
+          image build (unless build_images_with_goreleaser is set, then the image is built after the audit),
+          and the audit waits for them to merge their coverage (e2e/e2e-coverage-*.out).
       ci_skip_paths:
         type: string
         required: false
@@ -432,6 +436,8 @@ jobs:
   # publish-images gives it its real tags (main, pr-<n>, the version, latest) once the audit passed,
   # so an image that failed the audit is never published. The ghcr cleanup removes the staging tags
   # after 30 days.
+  # With build_images_with_goreleaser none of this applies: nothing is built before the audit passed and there
+  # is no staging tag.
   build-images:
     # With build_images_with_goreleaser this job only computes the versions: goreleaser builds and publishes in
     # the publish-images job, after the audit. It keeps running because it is a required check.
@@ -634,6 +640,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # The build runs code of the pull request in a job that may write packages and releases.
+          persist-credentials: false
+
+      - name: Remove non-semver tags (from helmchart) for goreleaser to work properly
+        if: ${{ inputs.build_images_with_goreleaser }}
+        run: |
+          git tag -d $(git tag -l | grep -v "^v[0-9]*.[0-9]*.[0-9]*")
 
       - uses: actions/setup-go@v7
         if: ${{ inputs.build_images_with_goreleaser }}
@@ -662,7 +675,8 @@ jobs:
             if [ -n "${PR_NUMBER}" ]; then
               echo "alias=pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
             else
-              echo "alias=${GITHUB_REF_NAME//\//-}" >> "$GITHUB_OUTPUT"
+              # A branch name may hold characters a tag must not.
+              echo "alias=$(printf '%s' "${GITHUB_REF_NAME}" | sed -E 's/[^A-Za-z0-9_.-]+/-/g; s/^[.-]+//' | cut -c1-128)" >> "$GITHUB_OUTPUT"
             fi
           fi
 
@@ -690,8 +704,10 @@ jobs:
           IMAGE_TAG_ALIAS: ${{ steps.image_tags.outputs.alias }}
           APT_REFRESH: ${{ needs.build-images.outputs.build_date }}
           NFPM_KEY_FILE: gpg.key
-          NFPM_DEFAULT_PASSPHRASE: ${{ secrets.MAVEN_GPG_PRIVATE_KEY_PASSWORD }}
-          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN_GORELEASER || secrets.GITHUB_TOKEN }}
+          # A pull request signs nothing and creates no release, so it gets neither the passphrase nor the
+          # personal token. Only the release needs that token, to keep the release event visible to other workflows.
+          NFPM_DEFAULT_PASSPHRASE: ${{ github.event_name != 'pull_request' && secrets.MAVEN_GPG_PRIVATE_KEY_PASSWORD || '' }}
+          GITHUB_TOKEN: ${{ startsWith(github.ref, 'refs/tags/') && secrets.PAT_TOKEN_GORELEASER || secrets.GITHUB_TOKEN }}
 
       - name: "[build] attach linux packages to workflow"
         if: ${{ inputs.build_images_with_goreleaser && inputs.build_linux_packages && github.event_name == 'pull_request' }}
