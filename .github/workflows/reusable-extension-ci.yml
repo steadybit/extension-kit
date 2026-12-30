@@ -25,8 +25,8 @@ on:
           packages. Requires a Dockerfile that copies the binaries GoReleaser built. That run starts once
           the audit passed and publishes what it builds right away: the image under its final tags, the
           packages and, on a tag, the Github release.
-          The build then runs in the job "Build and Publish": add `extension-ci / Build and Publish` to the
-          required checks of the repository, the checks "Build Docker Images" and "Build Linux Packages" no
+          The build then runs in the job "Publish Docker Images": add `extension-ci / Publish Docker Images` to
+          the required checks of the repository, the checks "Build Docker Images" and "Build Linux Packages" no
           longer cover it. `.goreleaser.yaml` has to ignore the helm chart tags (`git.ignore_tags`).
       runs_on:
         type: string
@@ -586,7 +586,8 @@ jobs:
             APT_REFRESH=${{ steps.compute_version.outputs.build_date }}
 
   publish-images:
-    name: ${{ inputs.build_images_with_goreleaser && 'Build and Publish' || 'Publish Docker Images' }}
+    # The name stays the same on both paths: an expression is shown unevaluated when the job is skipped.
+    name: Publish Docker Images
     needs: [audit, build-images]
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.build_images_with_goreleaser && 60 || 15 }}
